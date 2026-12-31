@@ -451,26 +451,32 @@ class MainActivity : Activity(), SensorEventListener {
         calibrationZ = 0.0
         lastMagneticEventAt = 0L
         magneticGraph.clear()
-        var registered = false
-        magneticSensor?.let {
-            registered = sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) || registered
-            magneticLabel.text = "MAGNETIC FIELD: waiting..."
-        } ?: run { magneticLabel.text = "MAGNETIC FIELD: NOT AVAILABLE" }
+        val magneticRegistered = magneticSensor?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        } ?: false
+        magneticLabel.text = if (magneticRegistered) "MAGNETIC FIELD: waiting..." else "MAGNETOMETER: NOT AVAILABLE"
         accelerometerSensor?.let {
-            registered = sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) || registered
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
             motionLabel.text = "ACCELEROMETER: waiting..."
         } ?: run { motionLabel.text = "ACCELEROMETER: NOT AVAILABLE" }
         lightSensor?.let {
-            registered = sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) || registered
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
             lightLabel.text = "LIGHT: waiting..."
         } ?: run { lightLabel.text = "LIGHT: NOT AVAILABLE" }
-        rotationSensor?.let { registered = sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) || registered }
+        val rotationRegistered = rotationSensor?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+        } ?: false
         latestEarthFieldReady = false
-        sensorStatusLabel.text = if (registered) "SCANNING • LIVE HARDWARE DATA" else "NO SUPPORTED SENSORS"
-        sensorEventLabel.text = "EVENT: calibrate before monitoring"
-        magneticBaselineLabel.text = "BASELINE: press CALIBRATE 20s"
-        addSensorLog("Scan started")
-        if (!registered) sensorScanActive = false
+        sensorStatusLabel.text = if (magneticRegistered) {
+            if (rotationRegistered) "SCANNING • MAG + COMPASS" else "SCANNING • MAG ONLY"
+        } else "ERROR: NO MAGNETOMETER"
+        sensorEventLabel.text = if (magneticRegistered) "EVENT: calibrate before monitoring" else "EVENT: this device has no magnetometer"
+        magneticBaselineLabel.text = if (magneticRegistered) "BASELINE: press CALIBRATE 20s" else "BASELINE: unavailable"
+        addSensorLog(if (magneticRegistered) "Scan started" else "Scan failed: no magnetometer")
+        if (!magneticRegistered) {
+            sensorManager.unregisterListener(this)
+            sensorScanActive = false
+        }
     }
 
     private fun beginMagneticCalibration() {
@@ -523,8 +529,12 @@ class MainActivity : Activity(), SensorEventListener {
                 latestDeviceMagnetic[0] = event.values[0]; latestDeviceMagnetic[1] = event.values[1]; latestDeviceMagnetic[2] = event.values[2]
                 val magnitude = kotlin.math.sqrt(event.values[0]*event.values[0] + event.values[1]*event.values[1] + event.values[2]*event.values[2])
                 magneticLabel.text = String.format(Locale.US, "MAG FIELD: %.1f µT  X %.1f Y %.1f Z %.1f", magnitude, event.values[0], event.values[1], event.values[2])
-                if (!latestEarthFieldReady) { magneticBaselineLabel.text = "COMPASS: waiting for orientation sensor"; return }
-                val ex = latestEarthField[0]; val ey = latestEarthField[1]; val ez = latestEarthField[2]
+                // If Android does not provide a rotation-vector sensor, keep the
+                // magnetometer scanner and calibration working in device coordinates.
+                // Compass bearings are only meaningful when Earth-coordinate data exists.
+                val ex = if (latestEarthFieldReady) latestEarthField[0] else event.values[0]
+                val ey = if (latestEarthFieldReady) latestEarthField[1] else event.values[1]
+                val ez = if (latestEarthFieldReady) latestEarthField[2] else event.values[2]
                 if (calibrationStartedAt > 0L) {
                     calibrationX += ex; calibrationY += ey; calibrationZ += ez; calibrationCount++
                     val elapsed = SystemClock.elapsedRealtime() - calibrationStartedAt
@@ -543,7 +553,7 @@ class MainActivity : Activity(), SensorEventListener {
                     val deviation = kotlin.math.sqrt(dx*dx + dy*dy + dz*dz)
                     val horizontal = kotlin.math.sqrt(dx*dx + dy*dy)
                     val bearing = ((Math.toDegrees(kotlin.math.atan2(dx.toDouble(), dy.toDouble())) + 360.0) % 360.0).toFloat()
-                    val direction = compassDirection(bearing)
+                    val direction = if (latestEarthFieldReady) compassDirection(bearing) else "DEVICE AXIS"
                     magneticGraph.addSample(deviation)
                     magneticBaselineLabel.text = String.format(Locale.US, "DEVIATION: %.1f µT", deviation)
                     val active = deviation >= 8.0f && horizontal >= 3.0f
