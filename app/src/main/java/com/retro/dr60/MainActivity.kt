@@ -308,7 +308,7 @@ class MainActivity : Activity() {
 
     private fun makeButton(
         label: String,
-        background: Int,
+        buttonColor: Int,
         foreground: Int,
         action: () -> Unit
     ): Button {
@@ -321,9 +321,9 @@ class MainActivity : Activity() {
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(
-                    lighten(background, 18),
-                    background,
-                    darken(background, 15)
+                    lighten(buttonColor, 18),
+                    buttonColor,
+                    darken(buttonColor, 15)
                 )
             ).apply {
                 cornerRadius = dp(7).toFloat()
@@ -537,7 +537,16 @@ class MainActivity : Activity() {
                 null
             }
             if (candidate != null) {
-                if (candidate.state == AudioRecord.STATE_INITIALIZED) return candidate
+                if (candidate.state == AudioRecord.STATE_INITIALIZED) {
+                    try {
+                        candidate.startRecording()
+                        if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                            candidate.stop()
+                            return candidate
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
                 candidate.release()
             }
         }
@@ -1269,7 +1278,7 @@ private object ImaAdpcmWaveReader {
     private fun readShortLE(raf: RandomAccessFile): Int {
         val b0 = raf.readUnsignedByte()
         val b1 = raf.readUnsignedByte()
-        return b0 or (raf.readUnsignedByte() shl 8)
+        return b0 or (b1 shl 8)
     }
 
     private fun readShortSignedLE(raf: RandomAccessFile): Int {
