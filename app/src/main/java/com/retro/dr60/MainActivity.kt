@@ -84,6 +84,10 @@ class MainActivity : Activity(), SensorEventListener {
     private val latestDeviceMagnetic = FloatArray(3)
     private var latestEarthField = FloatArray(3)
     private var latestEarthFieldReady = false
+    private val deviceToWorldRotation = FloatArray(9)
+    private var rotationMatrixReady = false
+    private var filteredEarthField = FloatArray(3)
+    private var filteredEarthFieldReady = false
     private lateinit var magneticLabel: TextView
     private lateinit var motionLabel: TextView
     private lateinit var lightLabel: TextView
@@ -503,6 +507,7 @@ class MainActivity : Activity(), SensorEventListener {
             return
         }
         calibrationStartedAt = SystemClock.elapsedRealtime()
+        filteredEarthFieldReady = false
         calibrationCount = 0
         calibrationX = 0.0
         calibrationY = 0.0
@@ -560,13 +565,10 @@ class MainActivity : Activity(), SensorEventListener {
         if (!sensorScanActive) return
         when (event.sensor.type) {
             Sensor.TYPE_ROTATION_VECTOR -> {
-                val rotation = FloatArray(9)
-                SensorManager.getRotationMatrixFromVector(rotation, event.values)
-                val x = latestDeviceMagnetic[0]; val y = latestDeviceMagnetic[1]; val z = latestDeviceMagnetic[2]
-                latestEarthField[0] = rotation[0] * x + rotation[1] * y + rotation[2] * z
-                latestEarthField[1] = rotation[3] * x + rotation[4] * y + rotation[5] * z
-                latestEarthField[2] = rotation[6] * x + rotation[7] * y + rotation[8] * z
-                latestEarthFieldReady = true
+                // Cache the newest orientation only. Transform each fresh magnetic
+                // sample with this matrix in the magnetometer callback below.
+                SensorManager.getRotationMatrixFromVector(deviceToWorldRotation, event.values)
+                rotationMatrixReady = true
             }
             Sensor.TYPE_MAGNETIC_FIELD -> {
                 latestDeviceMagnetic[0] = event.values[0]; latestDeviceMagnetic[1] = event.values[1]; latestDeviceMagnetic[2] = event.values[2]
@@ -575,9 +577,30 @@ class MainActivity : Activity(), SensorEventListener {
                 // If Android does not provide a rotation-vector sensor, keep the
                 // magnetometer scanner and calibration working in device coordinates.
                 // Compass bearings are only meaningful when Earth-coordinate data exists.
-                val ex = if (latestEarthFieldReady) latestEarthField[0] else event.values[0]
-                val ey = if (latestEarthFieldReady) latestEarthField[1] else event.values[1]
-                val ez = if (latestEarthFieldReady) latestEarthField[2] else event.values[2]
+                val rawX = event.values[0]
+                val rawY = event.values[1]
+                val rawZ = event.values[2]
+                val ex: Float
+                val ey: Float
+                val ez: Float
+                if (rotationMatrixReady) {
+                    // Rotate the CURRENT magnetometer sample, not a stale sample
+                    // captured on the previous rotation-vector callback.
+                    latestEarthField[0] = deviceToWorldRotation[0] * rawX + deviceToWorldRotation[1] * rawY + deviceToWorldRotation[2] * rawZ
+                    latestEarthField[1] = deviceToWorldRotation[3] * rawX + deviceToWorldRotation[4] * rawY + deviceToWorldRotation[5] * rawZ
+                    latestEarthField[2] = deviceToWorldRotation[6] * rawX + deviceToWorldRotation[7] * rawY + deviceToWorldRotation[8] * rawZ
+                    latestEarthFieldReady = true
+                    val alpha = 0.22f
+                    if (!filteredEarthFieldReady) {
+                        for (axis in 0..2) filteredEarthField[axis] = latestEarthField[axis]
+                        filteredEarthFieldReady = true
+                    } else {
+                        for (axis in 0..2) filteredEarthField[axis] += alpha * (latestEarthField[axis] - filteredEarthField[axis])
+                    }
+                    ex = filteredEarthField[0]; ey = filteredEarthField[1]; ez = filteredEarthField[2]
+                } else {
+                    ex = rawX; ey = rawY; ez = rawZ
+                }
                 if (calibrationStartedAt > 0L) {
                     calibrationX += ex; calibrationY += ey; calibrationZ += ez; calibrationCount++
                     // The independent UI ticker completes calibration after 20 seconds,
