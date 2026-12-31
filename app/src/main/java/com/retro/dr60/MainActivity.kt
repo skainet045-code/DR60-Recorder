@@ -83,8 +83,21 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var lightLabel: TextView
     private lateinit var sensorStatusLabel: TextView
     private lateinit var sensorEventLabel: TextView
+    private lateinit var magneticBaselineLabel: TextView
+    private lateinit var magneticGraph: MagneticGraphView
+    private lateinit var sensorLogLabel: TextView
     private var previousMagnetic: FloatArray? = null
     private var lastMagneticEventAt = 0L
+    private var calibrationStartedAt = 0L
+    private var calibrationCount = 0
+    private var calibrationX = 0.0
+    private var calibrationY = 0.0
+    private var calibrationZ = 0.0
+    private var baselineX = 0f
+    private var baselineY = 0f
+    private var baselineZ = 0f
+    private var baselineReady = false
+    private val sensorLogEntries = mutableListOf<String>()
 
     @Volatile private var playbackPaused = false
     @Volatile private var playbackStopRequested = false
@@ -306,24 +319,40 @@ class MainActivity : Activity(), SensorEventListener {
             gravity = Gravity.CENTER
         }
         column.addView(sensorEventLabel, fullWidth(30))
+        magneticBaselineLabel = sensorValueText("BASELINE: NOT CALIBRATED")
+        column.addView(magneticBaselineLabel, fullWidth(27))
+        magneticGraph = MagneticGraphView(this)
+        column.addView(magneticGraph, fullWidth(118))
         val sensorControls = horizontalRow()
         sensorControls.addView(
             makeButton("START SCAN", Color.rgb(72, 105, 79), Color.WHITE) { startSensorScan() },
             equalWeight()
         )
         sensorControls.addView(
-            makeButton("STOP SCAN", Color.rgb(65, 68, 70), Color.WHITE) { stopSensorScan() },
+            makeButton("CALIBRATE 20s", Color.rgb(105, 91, 57), Color.WHITE) { beginMagneticCalibration() },
+            equalWeight()
+        )
+        sensorControls.addView(
+            makeButton("STOP", Color.rgb(65, 68, 70), Color.WHITE) { stopSensorScan() },
             equalWeight()
         )
         column.addView(sensorControls, fullWidth(52))
+        sensorLogLabel = TextView(this).apply {
+            text = "EVENT LOG: empty"
+            textSize = 9f
+            setTextColor(Color.rgb(155, 164, 158))
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(5), dp(5), dp(5), dp(8))
+        }
+        column.addView(sensorLogLabel, fullWidth(100))
         val sensorNote = TextView(this).apply {
-            text = "Live readings from built-in sensors. Magnetic changes are environmental measurements, not paranormal detection. Unsupported sensors are reported as unavailable."
+            text = "Calibration averages the magnetic field vector for 20 seconds. Graph shows deviation from that baseline. Movement, magnets, metal, chargers and nearby electronics can cause changes; this is not a paranormal detector."
             textSize = 9f
             setTextColor(Color.rgb(155, 164, 158))
             gravity = Gravity.CENTER
             setPadding(dp(4), dp(2), dp(4), dp(10))
         }
-        column.addView(sensorNote, fullWidth(52))
+        column.addView(sensorNote, fullWidth(68))
 
         val seekCaption = caption("PLAYBACK POSITION")
         column.addView(seekCaption, fullWidth(26))
@@ -400,7 +429,14 @@ class MainActivity : Activity(), SensorEventListener {
         if (sensorScanActive) return
         sensorScanActive = true
         previousMagnetic = null
+        baselineReady = false
+        calibrationStartedAt = 0L
+        calibrationCount = 0
+        calibrationX = 0.0
+        calibrationY = 0.0
+        calibrationZ = 0.0
         lastMagneticEventAt = 0L
+        magneticGraph.clear()
         var registered = false
         magneticSensor?.let {
             registered = sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) || registered
@@ -415,15 +451,44 @@ class MainActivity : Activity(), SensorEventListener {
             lightLabel.text = "LIGHT: waiting..."
         } ?: run { lightLabel.text = "LIGHT: NOT AVAILABLE" }
         sensorStatusLabel.text = if (registered) "SCANNING • LIVE HARDWARE DATA" else "NO SUPPORTED SENSORS"
-        sensorEventLabel.text = "EVENT: scan started"
+        sensorEventLabel.text = "EVENT: calibrate before monitoring"
+        magneticBaselineLabel.text = "BASELINE: press CALIBRATE 20s"
+        addSensorLog("Scan started")
         if (!registered) sensorScanActive = false
+    }
+
+    private fun beginMagneticCalibration() {
+        if (!sensorScanActive) startSensorScan()
+        if (!sensorScanActive || magneticSensor == null) {
+            sensorEventLabel.text = "EVENT: magnetometer unavailable"
+            return
+        }
+        calibrationStartedAt = SystemClock.elapsedRealtime()
+        calibrationCount = 0
+        calibrationX = 0.0
+        calibrationY = 0.0
+        calibrationZ = 0.0
+        baselineReady = false
+        magneticBaselineLabel.text = "CALIBRATING: keep phone still (20s)"
+        sensorEventLabel.text = "EVENT: collecting background field"
+        addSensorLog("20s calibration started")
     }
 
     private fun stopSensorScan() {
         if (!::sensorManager.isInitialized) return
         sensorManager.unregisterListener(this)
         sensorScanActive = false
+        calibrationStartedAt = 0L
         if (::sensorStatusLabel.isInitialized) sensorStatusLabel.text = "SCANNER STOPPED"
+        if (::sensorEventLabel.isInitialized) sensorEventLabel.text = "EVENT: scan stopped"
+    }
+
+    private fun addSensorLog(message: String) {
+        if (!::sensorLogLabel.isInitialized) return
+        val stamp = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date())
+        sensorLogEntries.add(0, "$stamp  $message")
+        while (sensorLogEntries.size > 8) sensorLogEntries.removeAt(sensorLogEntries.lastIndex)
+        sensorLogLabel.text = sensorLogEntries.joinToString("\n", prefix = "EVENT LOG\n")
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -437,19 +502,40 @@ class MainActivity : Activity(), SensorEventListener {
                 magneticLabel.text = String.format(
                     Locale.US, "MAG FIELD: %.1f µT  X %.1f Y %.1f Z %.1f", magnitude, x, y, z
                 )
-                val previous = previousMagnetic
-                if (previous != null) {
-                    val dx = x - previous[0]
-                    val dy = y - previous[1]
-                    val dz = z - previous[2]
-                    val change = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+                if (calibrationStartedAt > 0L) {
+                    calibrationX += x
+                    calibrationY += y
+                    calibrationZ += z
+                    calibrationCount++
+                    val elapsed = SystemClock.elapsedRealtime() - calibrationStartedAt
+                    val remaining = max(0L, 20000L - elapsed) / 1000L
+                    magneticBaselineLabel.text = "CALIBRATING: ${remaining}s • samples $calibrationCount"
+                    if (elapsed >= 20000L && calibrationCount > 0) {
+                        baselineX = (calibrationX / calibrationCount).toFloat()
+                        baselineY = (calibrationY / calibrationCount).toFloat()
+                        baselineZ = (calibrationZ / calibrationCount).toFloat()
+                        baselineReady = true
+                        calibrationStartedAt = 0L
+                        val baseMagnitude = kotlin.math.sqrt(baselineX * baselineX + baselineY * baselineY + baselineZ * baselineZ)
+                        magneticBaselineLabel.text = String.format(Locale.US, "BASELINE: %.1f µT • READY", baseMagnitude)
+                        sensorEventLabel.text = "EVENT: baseline calibrated"
+                        addSensorLog(String.format(Locale.US, "Baseline set: %.1f µT", baseMagnitude))
+                    }
+                } else if (baselineReady) {
+                    val dx = x - baselineX
+                    val dy = y - baselineY
+                    val dz = z - baselineZ
+                    val deviation = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+                    magneticGraph.addSample(deviation)
+                    magneticBaselineLabel.text = String.format(Locale.US, "DEVIATION FROM BASELINE: %.1f µT", deviation)
                     val now = SystemClock.elapsedRealtime()
-                    if (change >= 8.0f && now - lastMagneticEventAt >= 3000L) {
-                        sensorEventLabel.text = String.format(
-                            Locale.US, "FIELD CHANGE: %.1f µT • %s", change, formatTime(currentElapsedMillis())
-                        )
+                    if (deviation >= 8.0f && now - lastMagneticEventAt >= 3000L) {
+                        sensorEventLabel.text = String.format(Locale.US, "FIELD DEVIATION: +%.1f µT", deviation)
+                        addSensorLog(String.format(Locale.US, "Deviation %.1f µT", deviation))
                         lastMagneticEventAt = now
                     }
+                } else {
+                    magneticBaselineLabel.text = "BASELINE: not calibrated"
                 }
                 previousMagnetic = floatArrayOf(x, y, z)
             }
@@ -1539,5 +1625,63 @@ private object ImaAdpcmWaveReader {
 
     private fun readShortSignedLE(raf: RandomAccessFile): Int {
         return readShortLE(raf).toShort().toInt()
+    }
+}
+
+private class MagneticGraphView(context: android.content.Context) : View(context) {
+    private val values = ArrayList<Float>()
+    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(95, 112, 98)
+        strokeWidth = 1f
+        style = Paint.Style.STROKE
+    }
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(55, 105, 63)
+        strokeWidth = 3f
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(65, 78, 66)
+        textSize = 10f * resources.displayMetrics.scaledDensity
+        typeface = Typeface.MONOSPACE
+    }
+
+    fun addSample(value: Float) {
+        values.add(value)
+        if (values.size > 90) values.removeAt(0)
+        postInvalidate()
+    }
+
+    fun clear() {
+        values.clear()
+        postInvalidate()
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val left = 12f
+        val top = 12f
+        val right = width - 12f
+        val bottom = height - 20f
+        val plotHeight = bottom - top
+        val plotWidth = right - left
+        canvas.drawColor(Color.rgb(205, 218, 194))
+        for (i in 0..4) {
+            val y = top + plotHeight * i / 4f
+            canvas.drawLine(left, y, right, y, gridPaint)
+        }
+        canvas.drawText("FIELD DEVIATION • µT", left, height - 5f, textPaint)
+        if (values.isEmpty() || plotWidth <= 0f || plotHeight <= 0f) return
+        val peak = max(10f, values.maxOrNull() ?: 10f) * 1.15f
+        val path = android.graphics.Path()
+        values.forEachIndexed { index, value ->
+            val x = if (values.size == 1) right else left + plotWidth * index / (values.size - 1).toFloat()
+            val y = bottom - (value.coerceIn(0f, peak) / peak) * plotHeight
+            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        canvas.drawPath(path, linePaint)
+        canvas.drawText(String.format(Locale.US, "MAX %.1f", peak / 1.15f), right - 65f, top - 1f + textPaint.textSize, textPaint)
     }
 }
