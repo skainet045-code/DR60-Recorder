@@ -16,6 +16,10 @@ import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
 import android.media.MediaRecorder
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -41,7 +45,7 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
 
-class MainActivity : Activity() {
+class MainActivity : Activity(), SensorEventListener {
 
     private enum class RecordMode(val sampleRate: Int, val label: String) {
         SP(6000, "SP"),
@@ -68,6 +72,19 @@ class MainActivity : Activity() {
     private var recordThread: Thread? = null
     private var adpcmWriter: ImaAdpcmWaveWriter? = null
     private var pendingPermissionStart = false
+
+    private lateinit var sensorManager: SensorManager
+    private var sensorScanActive = false
+    private var magneticSensor: Sensor? = null
+    private var accelerometerSensor: Sensor? = null
+    private var lightSensor: Sensor? = null
+    private lateinit var magneticLabel: TextView
+    private lateinit var motionLabel: TextView
+    private lateinit var lightLabel: TextView
+    private lateinit var sensorStatusLabel: TextView
+    private lateinit var sensorEventLabel: TextView
+    private var previousMagnetic: FloatArray? = null
+    private var lastMagneticEventAt = 0L
 
     @Volatile private var playbackPaused = false
     @Volatile private var playbackStopRequested = false
@@ -103,6 +120,10 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
+        magneticSensor = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
+        accelerometerSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        lightSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LIGHT)
         buildInterface()
         refreshFiles()
         ui.post(clockUpdater)
@@ -110,6 +131,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         ui.removeCallbacks(clockUpdater)
+        stopSensorScan()
         recording = false
         playbackStopRequested = true
         try {
@@ -259,6 +281,50 @@ class MainActivity : Activity() {
         )
         column.addView(navigation, fullWidth(54))
 
+        // REAL SENSOR SCANNER: only hardware readings supplied by Android sensors.
+        val scannerTitle = caption("REAL SENSOR SCANNER  •  HARDWARE DATA")
+        column.addView(scannerTitle, fullWidth(30))
+        sensorStatusLabel = TextView(this).apply {
+            text = "SCANNER STOPPED"
+            textSize = 11f
+            setTextColor(Color.rgb(190, 205, 180))
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+        }
+        column.addView(sensorStatusLabel, fullWidth(26))
+        magneticLabel = sensorValueText("MAGNETIC FIELD: -- µT")
+        column.addView(magneticLabel, fullWidth(28))
+        motionLabel = sensorValueText("ACCELEROMETER: -- m/s²")
+        column.addView(motionLabel, fullWidth(28))
+        lightLabel = sensorValueText("LIGHT: -- lux")
+        column.addView(lightLabel, fullWidth(28))
+        sensorEventLabel = TextView(this).apply {
+            text = "EVENT: waiting for scan"
+            textSize = 10f
+            setTextColor(Color.rgb(169, 177, 173))
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+        }
+        column.addView(sensorEventLabel, fullWidth(30))
+        val sensorControls = horizontalRow()
+        sensorControls.addView(
+            makeButton("START SCAN", Color.rgb(72, 105, 79), Color.WHITE) { startSensorScan() },
+            equalWeight()
+        )
+        sensorControls.addView(
+            makeButton("STOP SCAN", Color.rgb(65, 68, 70), Color.WHITE) { stopSensorScan() },
+            equalWeight()
+        )
+        column.addView(sensorControls, fullWidth(52))
+        val sensorNote = TextView(this).apply {
+            text = "Live readings from built-in sensors. Magnetic changes are environmental measurements, not paranormal detection. Unsupported sensors are reported as unavailable."
+            textSize = 9f
+            setTextColor(Color.rgb(155, 164, 158))
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(2), dp(4), dp(10))
+        }
+        column.addView(sensorNote, fullWidth(52))
+
         val seekCaption = caption("PLAYBACK POSITION")
         column.addView(seekCaption, fullWidth(26))
         seekBar = SeekBar(this).apply {
@@ -319,6 +385,89 @@ class MainActivity : Activity() {
             mode = selectedMode
             lcd.modeLabel = selectedMode.label
             refreshFiles()
+        }
+    }
+
+    private fun sensorValueText(value: String) = TextView(this).apply {
+        text = value
+        textSize = 11f
+        setTextColor(Color.rgb(40, 57, 43))
+        typeface = Typeface.MONOSPACE
+        gravity = Gravity.CENTER
+    }
+
+    private fun startSensorScan() {
+        if (sensorScanActive) return
+        sensorScanActive = true
+        previousMagnetic = null
+        lastMagneticEventAt = 0L
+        var registered = false
+        magneticSensor?.let {
+            registered = sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) || registered
+            magneticLabel.text = "MAGNETIC FIELD: waiting..."
+        } ?: run { magneticLabel.text = "MAGNETIC FIELD: NOT AVAILABLE" }
+        accelerometerSensor?.let {
+            registered = sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) || registered
+            motionLabel.text = "ACCELEROMETER: waiting..."
+        } ?: run { motionLabel.text = "ACCELEROMETER: NOT AVAILABLE" }
+        lightSensor?.let {
+            registered = sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) || registered
+            lightLabel.text = "LIGHT: waiting..."
+        } ?: run { lightLabel.text = "LIGHT: NOT AVAILABLE" }
+        sensorStatusLabel.text = if (registered) "SCANNING • LIVE HARDWARE DATA" else "NO SUPPORTED SENSORS"
+        sensorEventLabel.text = "EVENT: scan started"
+        if (!registered) sensorScanActive = false
+    }
+
+    private fun stopSensorScan() {
+        if (!::sensorManager.isInitialized) return
+        sensorManager.unregisterListener(this)
+        sensorScanActive = false
+        if (::sensorStatusLabel.isInitialized) sensorStatusLabel.text = "SCANNER STOPPED"
+    }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        if (!sensorScanActive) return
+        when (event.sensor.type) {
+            Sensor.TYPE_MAGNETIC_FIELD -> {
+                val x = event.values[0]
+                val y = event.values[1]
+                val z = event.values[2]
+                val magnitude = kotlin.math.sqrt(x * x + y * y + z * z)
+                magneticLabel.text = String.format(
+                    Locale.US, "MAG FIELD: %.1f µT  X %.1f Y %.1f Z %.1f", magnitude, x, y, z
+                )
+                val previous = previousMagnetic
+                if (previous != null) {
+                    val dx = x - previous[0]
+                    val dy = y - previous[1]
+                    val dz = z - previous[2]
+                    val change = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+                    val now = SystemClock.elapsedRealtime()
+                    if (change >= 8.0f && now - lastMagneticEventAt >= 3000L) {
+                        sensorEventLabel.text = String.format(
+                            Locale.US, "FIELD CHANGE: %.1f µT • %s", change, formatTime(currentElapsedMillis())
+                        )
+                        lastMagneticEventAt = now
+                    }
+                }
+                previousMagnetic = floatArrayOf(x, y, z)
+            }
+            Sensor.TYPE_ACCELEROMETER -> {
+                motionLabel.text = String.format(
+                    Locale.US, "ACCEL: X %.2f Y %.2f Z %.2f m/s²",
+                    event.values[0], event.values[1], event.values[2]
+                )
+            }
+            Sensor.TYPE_LIGHT -> {
+                lightLabel.text = String.format(Locale.US, "LIGHT: %.1f lux", event.values[0])
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
+        if (sensor?.type == Sensor.TYPE_MAGNETIC_FIELD && accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE) {
+            if (::sensorEventLabel.isInitialized) sensorEventLabel.text = "MAGNETOMETER: LOW ACCURACY"
         }
     }
 
