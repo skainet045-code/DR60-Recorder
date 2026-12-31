@@ -137,21 +137,30 @@ class MainActivity : Activity() {
             setPadding(dp(16), dp(12), dp(16), dp(22))
         }
         page.addView(column)
+        page.setOnApplyWindowInsetsListener { _, insets ->
+            val bottomInset = insets.systemWindowInsetBottom
+            column.setPadding(dp(16), dp(12), dp(16), dp(22) + bottomInset)
+            insets
+        }
 
         val brand = TextView(this).apply {
-            text = "Panasonic"
-            textSize = 28f
-            setTextColor(Color.rgb(222, 225, 226))
-            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            text = "GHOST HUNTER"
+            textSize = 29f
+            letterSpacing = 0.12f
+            setTextColor(Color.rgb(184, 255, 142))
+            typeface = Typeface.create("monospace", Typeface.BOLD)
             gravity = Gravity.CENTER
+            setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+            paint.setShadowLayer(dp(9).toFloat(), 0f, 0f, Color.rgb(105, 255, 70))
         }
         column.addView(brand, fullWidth(48))
 
         val subtitle = TextView(this).apply {
-            text = "IC RECORDER  •  RR-DR60 STYLE"
-            textSize = 11f
-            letterSpacing = 0.18f
-            setTextColor(Color.rgb(184, 188, 190))
+            text = "EVP RECORDER  •  DR-60 EDITION"
+            textSize = 10f
+            letterSpacing = 0.16f
+            setTextColor(Color.rgb(188, 213, 178))
+            typeface = Typeface.create("monospace", Typeface.NORMAL)
             gravity = Gravity.CENTER
         }
         column.addView(subtitle, fullWidth(25))
@@ -298,6 +307,7 @@ class MainActivity : Activity() {
         }
         column.addView(note, fullWidth(48))
         setContentView(page)
+        page.post { page.requestApplyInsets() }
     }
 
     private fun buildInterfaceModeRefresh() {
@@ -672,8 +682,12 @@ class MainActivity : Activity() {
                 ui.post {
                     recordedMillis = (SystemClock.elapsedRealtime() - recordingStartedAt)
                         .coerceAtLeast(0L)
+                    selectedFile = target
+                    playbackData = null
+                    playbackSampleCount = 0
+                    playbackPosition = 0
                     refreshFiles()
-                    toast("Запись сохранена: " + target.name)
+                    toast("Запись сохранена и выбрана: " + target.name)
                 }
             }
         }.apply {
@@ -685,11 +699,19 @@ class MainActivity : Activity() {
 
     private fun stopAll() {
         if (recording) {
-            recording = false
             try {
                 audioRecord?.stop()
             } catch (_: Exception) {
             }
+            // Wait briefly for the recording thread to finalize the WAV header
+            // before PLAY can open the just-recorded file.
+            try {
+                recordThread?.join(2500L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+            recording = false
+            refreshFiles()
         }
         stopPlayback()
     }
@@ -883,11 +905,11 @@ class MainActivity : Activity() {
             color = Color.rgb(125, 130, 124)
         }
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(38, 53, 45)
+            color = Color.rgb(22, 37, 29)
             typeface = Typeface.create("monospace", Typeface.BOLD)
         }
         private val smallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(57, 70, 60)
+            color = Color.rgb(31, 49, 37)
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             textSize = dp(10).toFloat()
         }
@@ -898,9 +920,9 @@ class MainActivity : Activity() {
             backgroundPaint.shader = LinearGradient(
                 0f, 0f, 0f, height.toFloat(),
                 intArrayOf(
-                    Color.rgb(190, 199, 174),
-                    Color.rgb(157, 171, 146),
-                    Color.rgb(177, 186, 160)
+                    Color.rgb(229, 235, 215),
+                    Color.rgb(207, 222, 194),
+                    Color.rgb(232, 237, 220)
                 ),
                 null,
                 Shader.TileMode.CLAMP
@@ -1001,7 +1023,7 @@ private class Dr60Dsp(
 ) {
     private val cutoffAlpha = (1.0 - kotlin.math.exp(-2.0 * PI * cutoffHz / inputRate)).toFloat()
     private var lowPass = 0f
-    private var envelope = 120f
+    private var envelope = 900f
     private var gain = 1f
     private var phase = 0
     private var humPhase = 0.0
@@ -1014,32 +1036,41 @@ private class Dr60Dsp(
         val output = ShortArray(ceil(count.toDouble() * outputRate / inputRate).toInt() + 4)
         var outIndex = 0
         var peak = 0f
+
         for (i in 0 until count) {
+            // UNPROCESSED can be exceptionally quiet on some Samsung audio paths.
+            // Apply 12x analogue-style input gain, then a smooth pre-AGC limiter.
             val raw = input[i].toFloat()
-            val magnitude = abs(raw)
-            envelope += (magnitude - envelope) * if (magnitude > envelope) 0.018f else 0.0015f
-            val wantedGain = (10500f / max(85f, envelope)).coerceIn(0.35f, 16f)
-            gain += (wantedGain - gain) * if (wantedGain > gain) 0.24f else 0.0035f
+            val amplified = raw * 12.0f
+            val preLimited = amplified / (1.0f + abs(amplified) / 30000.0f)
 
-            lowPass += cutoffAlpha * (raw - lowPass)
+            val magnitude = abs(preLimited)
+            envelope += (magnitude - envelope) * if (magnitude > envelope) 0.085f else 0.012f
+
+            // Strong upward AGC: the release remains active in pauses, lifting
+            // room tone, microphone hiss and deliberately generated codec texture.
+            val wantedGain = (14500.0f / max(24.0f, envelope)).coerceIn(0.75f, 26.0f)
+            gain += (wantedGain - gain) * if (wantedGain > gain) 0.20f else 0.035f
+
+            lowPass += cutoffAlpha * (preLimited - lowPass)
             var shaped = lowPass * gain
-            shaped = shaped / (1f + abs(shaped) / 15500f) * 1.30f
 
-            // Hard gate: keeps low-level room noise, but cuts the residual floor near silence.
-            if (abs(lowPass) < 20f || abs(shaped) < 62f) shaped = 0f
+            // Soft saturation retains loud speech while avoiding abrupt digital clipping.
+            shaped = shaped / (1.0f + abs(shaped) / 19000.0f) * 1.42f
 
             phase += outputRate
             if (phase >= inputRate) {
                 phase -= inputRate
 
-                // Low-level 50 Hz board/mains pickup. It is intentionally far below speech.
-                val hum = (17.0 * sin(humPhase)).toFloat()
+                // Raised low-level 50 Hz pickup plus a quiet broadband texture.
+                val hum = (34.0 * sin(humPhase)).toFloat()
                 humPhase += 2.0 * PI * 50.0 / outputRate
                 if (humPhase >= 2.0 * PI) humPhase -= 2.0 * PI
 
                 var sample = shaped + hum
-                // Rare one-sample ticks / tiny buffer-like discontinuities.
-                if (random.nextInt(90000) == 0) sample += random.nextInt(-1800, 1801).toFloat()
+                if (random.nextInt(45000) == 0) {
+                    sample += random.nextInt(-2600, 2601).toFloat()
+                }
                 if (random.nextInt(150000) == 0) sample = previousOutput
                 sample = sample.coerceIn(-32768f, 32767f)
                 output[outIndex++] = sample.toInt().toShort()
@@ -1047,6 +1078,7 @@ private class Dr60Dsp(
                 peak = max(peak, abs(sample))
             }
         }
+
         lastLevel = (peak / 18000f).coerceIn(0f, 1f)
         return output.copyOf(outIndex)
     }
