@@ -228,6 +228,7 @@ class MainActivity : Activity(), SensorEventListener {
                 if (recording) {
                     toast("Остановите запись перед сменой папки")
                 } else {
+                    stopPlayback()
                     folder = name
                     selectedFile = null
                     refreshFiles()
@@ -676,6 +677,7 @@ class MainActivity : Activity(), SensorEventListener {
                     if (selected) Color.rgb(83, 105, 87) else Color.rgb(75, 79, 81),
                     Color.WHITE
                 ) {
+                    stopPlayback()
                     selectedFile = file
                     playbackPosition = 0
                     playbackSampleCount = 0
@@ -724,6 +726,7 @@ class MainActivity : Activity(), SensorEventListener {
         } else {
             (current + delta).coerceIn(0, list.lastIndex)
         }
+        stopPlayback()
         selectedFile = list[next]
         playbackData = null
         playbackSampleCount = 0
