@@ -104,6 +104,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var calibrationX = 0.0
     private var calibrationY = 0.0
     private var calibrationZ = 0.0
+    private var calibrationMagnitudeSum = 0.0
     private var baselineX = 0f
     private var baselineY = 0f
     private var baselineZ = 0f
@@ -471,6 +472,7 @@ class MainActivity : Activity(), SensorEventListener {
         calibrationX = 0.0
         calibrationY = 0.0
         calibrationZ = 0.0
+        calibrationMagnitudeSum = 0.0
         lastMagneticEventAt = 0L
         consecutiveMagneticHits = 0
         magneticGraph.clear()
@@ -514,6 +516,7 @@ class MainActivity : Activity(), SensorEventListener {
         calibrationX = 0.0
         calibrationY = 0.0
         calibrationZ = 0.0
+        calibrationMagnitudeSum = 0.0
         baselineReady = false
         magneticBaselineLabel.text = "CALIBRATING: keep phone still (20s)"
         sensorEventLabel.text = "EVENT: collecting background field"
@@ -537,7 +540,7 @@ class MainActivity : Activity(), SensorEventListener {
         baselineY = (calibrationY / calibrationCount).toFloat()
         baselineZ = (calibrationZ / calibrationCount).toFloat()
         baselineReady = true
-        baselineMagnitude = kotlin.math.sqrt(baselineX * baselineX + baselineY * baselineY + baselineZ * baselineZ)
+        baselineMagnitude = (calibrationMagnitudeSum / calibrationCount).toFloat()
         magneticBaselineLabel.text = String.format(Locale.US, "BASELINE: %.1f µT • READY", baselineMagnitude)
         sensorEventLabel.text = "EVENT: baseline calibrated"
         radarDirectionLabel.text = "DIRECTION: MONITORING"
@@ -604,34 +607,31 @@ class MainActivity : Activity(), SensorEventListener {
                     ex = rawX; ey = rawY; ez = rawZ
                 }
                 if (calibrationStartedAt > 0L) {
-                    calibrationX += ex; calibrationY += ey; calibrationZ += ez; calibrationCount++
+                    calibrationX += ex; calibrationY += ey; calibrationZ += ez
+                    calibrationMagnitudeSum += kotlin.math.sqrt((ex * ex + ey * ey + ez * ez).toDouble())
+                    calibrationCount++
                     // The independent UI ticker completes calibration after 20 seconds,
                     // even if sensor callbacks are delayed or temporarily stop.
                 } else if (baselineReady) {
-                    val dx = ex - baselineX; val dy = ey - baselineY; val dz = ez - baselineZ
-                    val deviation = kotlin.math.sqrt(dx*dx + dy*dy + dz*dz)
-                    val horizontal = kotlin.math.sqrt(dx*dx + dy*dy)
-                    val bearing = ((Math.toDegrees(kotlin.math.atan2(dx.toDouble(), dy.toDouble())) + 360.0) % 360.0).toFloat()
-                    val direction = if (latestEarthFieldReady) compassDirection(bearing) else "DEVICE AXIS"
+                    // Magnitude of the magnetic vector is invariant to handset rotation.
+                    val currentMagnitude = kotlin.math.sqrt(ex * ex + ey * ey + ez * ez)
+                    val deviation = abs(currentMagnitude - baselineMagnitude)
                     magneticGraph.addSample(deviation)
-                    magneticBaselineLabel.text = String.format(Locale.US, "DEVIATION: %.1f µT", deviation)
-                    // Baseline subtraction removes the phone's steady magnetic bias.
-                    // Slowly follow only tiny quiet drift; never adapt during a candidate.
-                    val candidate = deviation >= 4.5f && horizontal >= 1.5f
+                    magneticBaselineLabel.text = String.format(Locale.US, "ROTATION-COMPENSATED: %.2f µT Δ", deviation)
+                    val candidate = deviation >= 4.5f
                     if (candidate) consecutiveMagneticHits++ else consecutiveMagneticHits = 0
                     val active = consecutiveMagneticHits >= 3
                     if (!candidate && deviation < 3.0f) {
-                        val driftAlpha = 0.002f
-                        baselineX += (ex - baselineX) * driftAlpha
-                        baselineY += (ey - baselineY) * driftAlpha
-                        baselineZ += (ez - baselineZ) * driftAlpha
+                        baselineMagnitude += (currentMagnitude - baselineMagnitude) * 0.002f
                     }
-                    radarView.setDetection(if (active) bearing else null, deviation)
-                    radarDirectionLabel.text = if (active) String.format(Locale.US, "CHANGE VECTOR: %s  %.0f°  •  %.1f µT", direction, bearing, deviation) else "DIRECTION: NO SIGNIFICANT DEVIATION"
+                    // Magnitude-only detection has no reliable bearing; avoid a false direction.
+                    radarView.setDetection(null, deviation)
+                    radarDirectionLabel.text = if (active) String.format(Locale.US, "FIELD CHANGE • ROTATION SAFE • %.2f µT", deviation) else "ROTATION-COMPENSATED FIELD • MONITORING"
                     val now = SystemClock.elapsedRealtime()
                     if (active && now - lastMagneticEventAt >= 3000L) {
-                        sensorEventLabel.text = String.format(Locale.US, "FIELD CHANGE: %s %.1f µT", direction, deviation)
-                        addSensorLog(String.format(Locale.US, "%s %.0f° • deviation %.1f µT", direction, bearing, deviation)); lastMagneticEventAt = now
+                        sensorEventLabel.text = String.format(Locale.US, "FIELD CHANGE: %.2f µT", deviation)
+                        addSensorLog(String.format(Locale.US, "Magnitude change %.2f µT", deviation))
+                        lastMagneticEventAt = now
                     }
                 } else { magneticBaselineLabel.text = "BASELINE: not calibrated" }
             }
