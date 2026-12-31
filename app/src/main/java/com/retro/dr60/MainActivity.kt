@@ -98,6 +98,7 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var sensorLogLabel: TextView
     private var previousMagnetic: FloatArray? = null
     private var lastMagneticEventAt = 0L
+    private var consecutiveMagneticHits = 0
     private var calibrationStartedAt = 0L
     private var calibrationCount = 0
     private var calibrationX = 0.0
@@ -471,9 +472,10 @@ class MainActivity : Activity(), SensorEventListener {
         calibrationY = 0.0
         calibrationZ = 0.0
         lastMagneticEventAt = 0L
+        consecutiveMagneticHits = 0
         magneticGraph.clear()
         val magneticRegistered = magneticSensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST)
         } ?: false
         magneticLabel.text = if (magneticRegistered) "MAGNETIC FIELD: waiting..." else "MAGNETOMETER: NOT AVAILABLE"
         accelerometerSensor?.let {
@@ -590,7 +592,7 @@ class MainActivity : Activity(), SensorEventListener {
                     latestEarthField[1] = deviceToWorldRotation[3] * rawX + deviceToWorldRotation[4] * rawY + deviceToWorldRotation[5] * rawZ
                     latestEarthField[2] = deviceToWorldRotation[6] * rawX + deviceToWorldRotation[7] * rawY + deviceToWorldRotation[8] * rawZ
                     latestEarthFieldReady = true
-                    val alpha = 0.22f
+                    val alpha = 0.35f
                     if (!filteredEarthFieldReady) {
                         for (axis in 0..2) filteredEarthField[axis] = latestEarthField[axis]
                         filteredEarthFieldReady = true
@@ -613,7 +615,17 @@ class MainActivity : Activity(), SensorEventListener {
                     val direction = if (latestEarthFieldReady) compassDirection(bearing) else "DEVICE AXIS"
                     magneticGraph.addSample(deviation)
                     magneticBaselineLabel.text = String.format(Locale.US, "DEVIATION: %.1f µT", deviation)
-                    val active = deviation >= 8.0f && horizontal >= 3.0f
+                    // Baseline subtraction removes the phone's steady magnetic bias.
+                    // Slowly follow only tiny quiet drift; never adapt during a candidate.
+                    val candidate = deviation >= 4.5f && horizontal >= 1.5f
+                    if (candidate) consecutiveMagneticHits++ else consecutiveMagneticHits = 0
+                    val active = consecutiveMagneticHits >= 3
+                    if (!candidate && deviation < 3.0f) {
+                        val driftAlpha = 0.002f
+                        baselineX += (ex - baselineX) * driftAlpha
+                        baselineY += (ey - baselineY) * driftAlpha
+                        baselineZ += (ez - baselineZ) * driftAlpha
+                    }
                     radarView.setDetection(if (active) bearing else null, deviation)
                     radarDirectionLabel.text = if (active) String.format(Locale.US, "CHANGE VECTOR: %s  %.0f°  •  %.1f µT", direction, bearing, deviation) else "DIRECTION: NO SIGNIFICANT DEVIATION"
                     val now = SystemClock.elapsedRealtime()
