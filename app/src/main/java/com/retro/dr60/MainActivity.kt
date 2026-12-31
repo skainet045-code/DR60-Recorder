@@ -45,7 +45,8 @@ class MainActivity : Activity() {
 
     private enum class RecordMode(val sampleRate: Int, val label: String) {
         SP(6000, "SP"),
-        LP(4000, "LP")
+        LP(4000, "LP"),
+        WIDE(24000, "WIDE")
     }
 
     private lateinit var lcd: LcdView
@@ -191,16 +192,32 @@ class MainActivity : Activity() {
         column.addView(folders, fullWidth(48))
 
         val modes = horizontalRow()
-        val modeButton = makeButton("MODE  SP / LP", Color.rgb(72, 82, 76), Color.WHITE) {
-            if (recording) {
-                toast("Режим нельзя менять во время записи")
-            } else {
-                mode = if (mode == RecordMode.SP) RecordMode.LP else RecordMode.SP
-                lcd.modeLabel = mode.label
-                toast("Режим " + mode.label + " — " + mode.sampleRate + " Hz")
-            }
+        listOf(RecordMode.SP, RecordMode.LP, RecordMode.WIDE).forEach { option ->
+            val selected = mode == option
+            modes.addView(
+                makeButton(
+                    option.label,
+                    if (selected) Color.rgb(72, 105, 79) else Color.rgb(72, 82, 76),
+                    Color.WHITE
+                ) {
+                    if (recording) {
+                        toast("Режим нельзя менять во время записи")
+                    } else {
+                        mode = option
+                        lcd.modeLabel = mode.label
+                        toast(
+                            when (mode) {
+                                RecordMode.SP -> "SP — 6000 Hz"
+                                RecordMode.LP -> "LP — 4000 Hz"
+                                RecordMode.WIDE -> "WIDE — 24000 Hz WAV, 48000 Hz capture"
+                            }
+                        )
+                        buildInterfaceModeRefresh()
+                    }
+                },
+                equalWeight()
+            )
         }
-        modes.addView(modeButton, LinearLayout.LayoutParams(0, dp(48), 1f))
         column.addView(modes, fullWidth(54))
 
         val recordControls = horizontalRow()
@@ -273,7 +290,7 @@ class MainActivity : Activity() {
         column.addView(filesContainer, fullWidth(0))
 
         val note = TextView(this).apply {
-            text = "SP 6000 Hz   •   LP 4000 Hz\nIMA ADPCM 4-bit WAV  •  Internal storage"
+            text = "SP 6000 Hz  •  LP 4000 Hz  •  WIDE 24000 Hz\nWIDE: 48 kHz capture + ultrasonic heterodyne\nIMA ADPCM 4-bit WAV  •  Internal storage"
             textSize = 10f
             setTextColor(Color.rgb(165, 170, 169))
             gravity = Gravity.CENTER
@@ -281,6 +298,18 @@ class MainActivity : Activity() {
         }
         column.addView(note, fullWidth(48))
         setContentView(page)
+    }
+
+    private fun buildInterfaceModeRefresh() {
+        // Rebuild the screen so the active mode button is visibly highlighted.
+        val wasRecording = recording
+        if (!wasRecording) {
+            val selectedMode = mode
+            buildInterface()
+            mode = selectedMode
+            lcd.modeLabel = selectedMode.label
+            refreshFiles()
+        }
     }
 
     private fun caption(value: String) = TextView(this).apply {
@@ -593,13 +622,27 @@ class MainActivity : Activity() {
         }
 
         recordThread = Thread {
-            val processor = Dr60Dsp(INPUT_SAMPLE_RATE, mode.sampleRate)
+            val selectedMode = mode
+            val processor = when (selectedMode) {
+                RecordMode.WIDE -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate, 11200.0)
+                else -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate)
+            }
+            val wideProcessor = if (selectedMode == RecordMode.WIDE) {
+                WideSpectrumHeterodyne(INPUT_SAMPLE_RATE)
+            } else {
+                null
+            }
             val input = ShortArray(1024)
             try {
                 while (recording) {
                     val count = recorder.read(input, 0, input.size, AudioRecord.READ_BLOCKING)
                     if (count > 0 && recording) {
-                        val processed = processor.process(input, count)
+                        val dspInput = if (wideProcessor != null) {
+                            wideProcessor.process(input, count)
+                        } else {
+                            input
+                        }
+                        val processed = processor.process(dspInput, count)
                         if (processed.isNotEmpty()) writer.writeSamples(processed, processed.size)
                         inputLevel = processor.lastLevel
                         recordedMillis = (SystemClock.elapsedRealtime() - recordingStartedAt)
@@ -905,15 +948,58 @@ class MainActivity : Activity() {
 }
 
 /**
- * One-pole 2.8 kHz tone shaping, sample-rate conversion by sample selection,
+ * WIDE-mode heterodyne front end.
+ *
+ * The 48 kHz microphone stream is split into a low band and a high band.
+ * The low band remains at its original frequencies. The high band (roughly
+ * 16–24 kHz) is multiplied by a 12 kHz local oscillator, translating its
+ * lower sideband into approximately 4–12 kHz. The combined signal is then
+ * sent through the same DR60 AGC/gate/IMA-ADPCM path.
+ *
+ * At 48 kHz, 24 kHz is the Nyquist limit, not a guaranteed microphone response.
+ * Real usable bandwidth depends on the handset microphone, analog front end,
+ * Android audio HAL and any hardware filtering.
+ */
+private class WideSpectrumHeterodyne(
+    private val sampleRate: Int
+) {
+    private val splitAlpha = (1.0 - kotlin.math.exp(-2.0 * PI * 15500.0 / sampleRate)).toFloat()
+    private var lowBandState = 0f
+    private var oscillatorPhase = 0.0
+    private val oscillatorStep = 2.0 * PI * 12000.0 / sampleRate
+
+    fun process(input: ShortArray, count: Int): ShortArray {
+        val output = ShortArray(count)
+        for (i in 0 until count) {
+            val raw = input[i].toFloat()
+            lowBandState += splitAlpha * (raw - lowBandState)
+            val lowBand = lowBandState
+            val highBand = raw - lowBandState
+
+            // A cosine heterodyne moves ultrasonic energy down by 12 kHz.
+            val translatedHigh = highBand * sin(oscillatorPhase).toFloat()
+            oscillatorPhase += oscillatorStep
+            if (oscillatorPhase >= 2.0 * PI) oscillatorPhase -= 2.0 * PI
+
+            // Keep headroom before the shared nonlinear AGC and IMA encoder.
+            val mixed = (lowBand * 0.72f) + (translatedHigh * 0.72f)
+            output[i] = mixed.coerceIn(-32768f, 32767f).toInt().toShort()
+        }
+        return output
+    }
+}
+
+/**
+ * One-pole tone shaping, sample-rate conversion by sample selection,
  * fast nonlinear AGC, hard gate and intentionally subtle analogue-like artifacts.
  * The weak one-pole roll-off leaves audible aliasing instead of using a steep AA filter.
  */
 private class Dr60Dsp(
     private val inputRate: Int,
-    private val outputRate: Int
+    private val outputRate: Int,
+    cutoffHz: Double = 2800.0
 ) {
-    private val cutoffAlpha = (1.0 - kotlin.math.exp(-2.0 * PI * 2800.0 / inputRate)).toFloat()
+    private val cutoffAlpha = (1.0 - kotlin.math.exp(-2.0 * PI * cutoffHz / inputRate)).toFloat()
     private var lowPass = 0f
     private var envelope = 120f
     private var gain = 1f
