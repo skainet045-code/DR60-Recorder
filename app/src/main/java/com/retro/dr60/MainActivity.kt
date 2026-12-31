@@ -1026,9 +1026,6 @@ private class Dr60Dsp(
     private var envelope = 900f
     private var gain = 1f
     private var phase = 0
-    private var humPhase = 0.0
-    private val random = Random(System.nanoTime())
-    private var previousOutput = 0f
     var lastLevel = 0f
         private set
 
@@ -1041,10 +1038,8 @@ private class Dr60Dsp(
             // UNPROCESSED can be exceptionally quiet on some Samsung audio paths.
             // Apply 12x analogue-style input gain, then a smooth pre-AGC limiter.
             val raw = input[i].toFloat()
-            // A tiny analogue noise floor prevents a perfectly quiet digital input
-            // from collapsing to silence; the upward AGC raises it in pauses.
-            val floorNoise = random.nextInt(-10, 11).toFloat()
-            val amplified = raw * 12.0f + floorNoise
+            // Amplify only the real microphone samples. No synthetic noise is added.
+            val amplified = raw * 12.0f
             val preLimited = amplified / (1.0f + abs(amplified) / 30000.0f)
 
             val magnitude = abs(preLimited)
@@ -1065,19 +1060,9 @@ private class Dr60Dsp(
             if (phase >= inputRate) {
                 phase -= inputRate
 
-                // Raised low-level 50 Hz pickup plus a quiet broadband texture.
-                val hum = (34.0 * sin(humPhase)).toFloat()
-                humPhase += 2.0 * PI * 50.0 / outputRate
-                if (humPhase >= 2.0 * PI) humPhase -= 2.0 * PI
-
-                var sample = shaped + hum
-                if (random.nextInt(45000) == 0) {
-                    sample += random.nextInt(-2600, 2601).toFloat()
-                }
-                if (random.nextInt(150000) == 0) sample = previousOutput
-                sample = sample.coerceIn(-32768f, 32767f)
+                // Output contains only processed microphone audio.
+                val sample = shaped.coerceIn(-32768f, 32767f)
                 output[outIndex++] = sample.toInt().toShort()
-                previousOutput = sample
                 peak = max(peak, abs(sample))
             }
         }
