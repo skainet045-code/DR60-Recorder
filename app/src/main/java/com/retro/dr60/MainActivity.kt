@@ -105,6 +105,19 @@ class MainActivity : Activity(), SensorEventListener {
     private var baselineMagnitude = 0f
     private var baselineReady = false
     private val sensorLogEntries = mutableListOf<String>()
+    private val calibrationTicker = object : Runnable {
+        override fun run() {
+            if (calibrationStartedAt <= 0L || !sensorScanActive) return
+            val elapsed = SystemClock.elapsedRealtime() - calibrationStartedAt
+            val remaining = max(0L, 20000L - elapsed) / 1000L
+            magneticBaselineLabel.text = "CALIBRATING: ${remaining}s • samples $calibrationCount"
+            if (elapsed >= 20000L) {
+                finishMagneticCalibration()
+            } else {
+                ui.postDelayed(this, 250L)
+            }
+        }
+    }
 
     @Volatile private var playbackPaused = false
     @Volatile private var playbackStopRequested = false
@@ -440,7 +453,11 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private fun startSensorScan() {
-        if (sensorScanActive) return
+        if (sensorScanActive) {
+            sensorStatusLabel.text = "SCANNER ALREADY RUNNING"
+            sensorEventLabel.text = "EVENT: scanner is active"
+            return
+        }
         sensorScanActive = true
         previousMagnetic = null
         baselineReady = false
@@ -494,12 +511,38 @@ class MainActivity : Activity(), SensorEventListener {
         magneticBaselineLabel.text = "CALIBRATING: keep phone still (20s)"
         sensorEventLabel.text = "EVENT: collecting background field"
         addSensorLog("20s calibration started")
+        ui.removeCallbacks(calibrationTicker)
+        ui.post(calibrationTicker)
+    }
+
+    private fun finishMagneticCalibration() {
+        if (calibrationStartedAt <= 0L) return
+        ui.removeCallbacks(calibrationTicker)
+        calibrationStartedAt = 0L
+        if (calibrationCount <= 0) {
+            baselineReady = false
+            magneticBaselineLabel.text = "CALIBRATION FAILED: NO SENSOR DATA"
+            sensorEventLabel.text = "EVENT: no magnetometer samples received"
+            addSensorLog("Calibration failed: no samples")
+            return
+        }
+        baselineX = (calibrationX / calibrationCount).toFloat()
+        baselineY = (calibrationY / calibrationCount).toFloat()
+        baselineZ = (calibrationZ / calibrationCount).toFloat()
+        baselineReady = true
+        baselineMagnitude = kotlin.math.sqrt(baselineX * baselineX + baselineY * baselineY + baselineZ * baselineZ)
+        magneticBaselineLabel.text = String.format(Locale.US, "BASELINE: %.1f µT • READY", baselineMagnitude)
+        sensorEventLabel.text = "EVENT: baseline calibrated"
+        radarDirectionLabel.text = "DIRECTION: MONITORING"
+        radarView.clearDetection()
+        addSensorLog(String.format(Locale.US, "Compass baseline set: %.1f µT", baselineMagnitude))
     }
 
     private fun stopSensorScan() {
         if (!::sensorManager.isInitialized) return
         sensorManager.unregisterListener(this)
         sensorScanActive = false
+        ui.removeCallbacks(calibrationTicker)
         calibrationStartedAt = 0L
         if (::sensorStatusLabel.isInitialized) sensorStatusLabel.text = "SCANNER STOPPED"
         if (::sensorEventLabel.isInitialized) sensorEventLabel.text = "EVENT: scan stopped"
@@ -537,17 +580,8 @@ class MainActivity : Activity(), SensorEventListener {
                 val ez = if (latestEarthFieldReady) latestEarthField[2] else event.values[2]
                 if (calibrationStartedAt > 0L) {
                     calibrationX += ex; calibrationY += ey; calibrationZ += ez; calibrationCount++
-                    val elapsed = SystemClock.elapsedRealtime() - calibrationStartedAt
-                    val remaining = max(0L, 20000L - elapsed) / 1000L
-                    magneticBaselineLabel.text = "CALIBRATING: ${remaining}s • samples $calibrationCount"
-                    if (elapsed >= 20000L && calibrationCount > 0) {
-                        baselineX = (calibrationX / calibrationCount).toFloat(); baselineY = (calibrationY / calibrationCount).toFloat(); baselineZ = (calibrationZ / calibrationCount).toFloat()
-                        baselineReady = true; calibrationStartedAt = 0L
-                        baselineMagnitude = kotlin.math.sqrt(baselineX*baselineX + baselineY*baselineY + baselineZ*baselineZ)
-                        magneticBaselineLabel.text = String.format(Locale.US, "BASELINE: %.1f µT • READY", baselineMagnitude)
-                        sensorEventLabel.text = "EVENT: baseline calibrated"; radarDirectionLabel.text = "DIRECTION: MONITORING"
-                        radarView.clearDetection(); addSensorLog(String.format(Locale.US, "Compass baseline set: %.1f µT", baselineMagnitude))
-                    }
+                    // The independent UI ticker completes calibration after 20 seconds,
+                    // even if sensor callbacks are delayed or temporarily stop.
                 } else if (baselineReady) {
                     val dx = ex - baselineX; val dy = ey - baselineY; val dz = ez - baselineZ
                     val deviation = kotlin.math.sqrt(dx*dx + dy*dy + dz*dz)
