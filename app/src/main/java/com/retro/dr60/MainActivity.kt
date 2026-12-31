@@ -1,0 +1,1278 @@
+package com.retro.dr60
+
+import android.Manifest
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.AudioTrack
+import android.media.MediaRecorder
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
+import android.widget.Toast
+import android.graphics.drawable.GradientDrawable
+import java.io.File
+import java.io.RandomAccessFile
+import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import kotlin.random.Random
+
+class MainActivity : Activity() {
+
+    private enum class RecordMode(val sampleRate: Int, val label: String) {
+        SP(6000, "SP"),
+        LP(4000, "LP")
+    }
+
+    private lateinit var lcd: LcdView
+    private lateinit var elapsedLabel: TextView
+    private lateinit var selectedLabel: TextView
+    private lateinit var filesContainer: LinearLayout
+    private lateinit var seekBar: SeekBar
+
+    private val ui = Handler(Looper.getMainLooper())
+    private var mode = RecordMode.SP
+    private var folder = "A"
+    private var selectedFile: File? = null
+
+    @Volatile private var recording = false
+    @Volatile private var recordingStartedAt = 0L
+    @Volatile private var recordedMillis = 0L
+    @Volatile private var inputLevel = 0f
+    private var audioRecord: AudioRecord? = null
+    private var recordThread: Thread? = null
+    private var adpcmWriter: ImaAdpcmWaveWriter? = null
+    private var pendingPermissionStart = false
+
+    @Volatile private var playbackPaused = false
+    @Volatile private var playbackStopRequested = false
+    @Volatile private var playbackPosition = 0
+    @Volatile private var pendingSeekSample = -1
+    @Volatile private var playbackRate = 6000
+    @Volatile private var playbackSampleCount = 0
+    @Volatile private var playbackData: ShortArray? = null
+    private var playbackTrack: AudioTrack? = null
+    private var playbackThread: Thread? = null
+
+    private val clockUpdater = object : Runnable {
+        override fun run() {
+            val elapsed = currentElapsedMillis()
+            lcd.elapsedMillis = elapsed
+            lcd.level = inputLevel
+            lcd.modeLabel = mode.label
+            lcd.folderLabel = folder
+            lcd.fileNumber = selectedFile?.let { fileNumber(it.name) } ?: 0
+            lcd.isRecording = recording
+            lcd.isPlaying = playbackThread?.isAlive == true && !playbackPaused
+            elapsedLabel.text = formatTime(elapsed) + "   " + mode.label
+            val total = playbackSampleCount
+            if (total > 0 && !recording && playbackData != null && !seekBar.isPressed) {
+                seekBar.progress = ((playbackPosition.toFloat() / total) * 1000f)
+                    .toInt().coerceIn(0, 1000)
+            }
+            lcd.invalidate()
+            ui.postDelayed(this, 180L)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        buildInterface()
+        refreshFiles()
+        ui.post(clockUpdater)
+    }
+
+    override fun onDestroy() {
+        ui.removeCallbacks(clockUpdater)
+        recording = false
+        playbackStopRequested = true
+        try {
+            audioRecord?.stop()
+        } catch (_: Exception) {
+        }
+        try {
+            playbackTrack?.pause()
+            playbackTrack?.stop()
+        } catch (_: Exception) {
+        }
+        audioRecord?.release()
+        playbackTrack?.release()
+        super.onDestroy()
+    }
+
+    private fun buildInterface() {
+        val page = ScrollView(this).apply {
+            setBackgroundColor(Color.rgb(48, 51, 54))
+            isFillViewport = true
+        }
+        val column = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(16), dp(12), dp(16), dp(22))
+        }
+        page.addView(column)
+
+        val brand = TextView(this).apply {
+            text = "Panasonic"
+            textSize = 28f
+            setTextColor(Color.rgb(222, 225, 226))
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            gravity = Gravity.CENTER
+        }
+        column.addView(brand, fullWidth(48))
+
+        val subtitle = TextView(this).apply {
+            text = "IC RECORDER  •  RR-DR60 STYLE"
+            textSize = 11f
+            letterSpacing = 0.18f
+            setTextColor(Color.rgb(184, 188, 190))
+            gravity = Gravity.CENTER
+        }
+        column.addView(subtitle, fullWidth(25))
+
+        lcd = LcdView(this)
+        val lcdParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            dp(178)
+        ).apply {
+            topMargin = dp(10)
+            bottomMargin = dp(14)
+        }
+        column.addView(lcd, lcdParams)
+
+        elapsedLabel = TextView(this).apply {
+            text = "00:00   SP"
+            textSize = 14f
+            setTextColor(Color.rgb(207, 215, 211))
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+        }
+        column.addView(elapsedLabel, fullWidth(30))
+
+        val folderCaption = caption("FOLDER")
+        column.addView(folderCaption, fullWidth(24))
+        val folders = horizontalRow()
+        listOf("A", "B", "C", "D").forEach { name ->
+            folders.addView(makeButton(name, Color.rgb(96, 101, 104), Color.WHITE) {
+                if (recording) {
+                    toast("Остановите запись перед сменой папки")
+                } else {
+                    folder = name
+                    selectedFile = null
+                    refreshFiles()
+                }
+            }, equalWeight())
+        }
+        column.addView(folders, fullWidth(48))
+
+        val modes = horizontalRow()
+        val modeButton = makeButton("MODE  SP / LP", Color.rgb(72, 82, 76), Color.WHITE) {
+            if (recording) {
+                toast("Режим нельзя менять во время записи")
+            } else {
+                mode = if (mode == RecordMode.SP) RecordMode.LP else RecordMode.SP
+                lcd.modeLabel = mode.label
+                toast("Режим " + mode.label + " — " + mode.sampleRate + " Hz")
+            }
+        }
+        modes.addView(modeButton, LinearLayout.LayoutParams(0, dp(48), 1f))
+        column.addView(modes, fullWidth(54))
+
+        val recordControls = horizontalRow()
+        recordControls.addView(
+            makeButton("REC", Color.rgb(154, 47, 43), Color.WHITE) { requestRecordPermissionAndStart() },
+            equalWeight()
+        )
+        recordControls.addView(
+            makeButton("STOP", Color.rgb(65, 68, 70), Color.WHITE) { stopAll() },
+            equalWeight()
+        )
+        recordControls.addView(
+            makeButton("PLAY / PAUSE", Color.rgb(82, 105, 84), Color.WHITE) { togglePlayback() },
+            equalWeight()
+        )
+        column.addView(recordControls, fullWidth(58))
+
+        val navigation = horizontalRow()
+        navigation.addView(
+            makeButton("PREV", Color.rgb(111, 115, 117), Color.WHITE) { moveSelection(-1) },
+            equalWeight()
+        )
+        navigation.addView(
+            makeButton("NEXT", Color.rgb(111, 115, 117), Color.WHITE) { moveSelection(1) },
+            equalWeight()
+        )
+        navigation.addView(
+            makeButton("ERASE", Color.rgb(119, 73, 61), Color.WHITE) { confirmErase() },
+            equalWeight()
+        )
+        column.addView(navigation, fullWidth(54))
+
+        val seekCaption = caption("PLAYBACK POSITION")
+        column.addView(seekCaption, fullWidth(26))
+        seekBar = SeekBar(this).apply {
+            max = 1000
+            progress = 0
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) {
+                    if (fromUser && playbackSampleCount > 0) {
+                        val target = (playbackSampleCount.toLong() * value / 1000L).toInt()
+                        pendingSeekSample = target.coerceIn(0, max(0, playbackSampleCount - 1))
+                    }
+                }
+
+                override fun onStartTrackingTouch(bar: SeekBar?) {
+                }
+
+                override fun onStopTrackingTouch(bar: SeekBar?) {
+                }
+            })
+        }
+        column.addView(seekBar, fullWidth(46))
+
+        selectedLabel = TextView(this).apply {
+            text = "Нет выбранной записи"
+            textSize = 12f
+            setTextColor(Color.rgb(220, 222, 220))
+            gravity = Gravity.CENTER_VERTICAL
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        column.addView(selectedLabel, fullWidth(34))
+
+        val listTitle = caption("RECORDINGS")
+        column.addView(listTitle, fullWidth(28))
+        filesContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        column.addView(filesContainer, fullWidth(0))
+
+        val note = TextView(this).apply {
+            text = "SP 6000 Hz   •   LP 4000 Hz\nIMA ADPCM 4-bit WAV  •  Internal storage"
+            textSize = 10f
+            setTextColor(Color.rgb(165, 170, 169))
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, 0)
+        }
+        column.addView(note, fullWidth(48))
+        setContentView(page)
+    }
+
+    private fun caption(value: String) = TextView(this).apply {
+        text = value
+        textSize = 10f
+        letterSpacing = 0.16f
+        setTextColor(Color.rgb(169, 177, 173))
+        gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(3), 0, dp(3), 0)
+    }
+
+    private fun horizontalRow() = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.CENTER
+    }
+
+    private fun fullWidth(heightDp: Int) = LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams.MATCH_PARENT,
+        if (heightDp == 0) LinearLayout.LayoutParams.WRAP_CONTENT else dp(heightDp)
+    )
+
+    private fun equalWeight() = LinearLayout.LayoutParams(0, dp(46), 1f).apply {
+        marginStart = dp(3)
+        marginEnd = dp(3)
+    }
+
+    private fun makeButton(
+        label: String,
+        background: Int,
+        foreground: Int,
+        action: () -> Unit
+    ): Button {
+        return Button(this).apply {
+            text = label
+            textSize = 12f
+            isAllCaps = false
+            setTextColor(foreground)
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(
+                    lighten(background, 18),
+                    background,
+                    darken(background, 15)
+                )
+            ).apply {
+                cornerRadius = dp(7).toFloat()
+                setStroke(dp(1), Color.argb(90, 20, 20, 20))
+            }
+            setPadding(dp(3), dp(4), dp(3), dp(4))
+            setOnClickListener { action() }
+        }
+    }
+
+    private fun lighten(color: Int, amount: Int): Int {
+        return Color.rgb(
+            min(255, Color.red(color) + amount),
+            min(255, Color.green(color) + amount),
+            min(255, Color.blue(color) + amount)
+        )
+    }
+
+    private fun darken(color: Int, amount: Int): Int {
+        return Color.rgb(
+            max(0, Color.red(color) - amount),
+            max(0, Color.green(color) - amount),
+            max(0, Color.blue(color) - amount)
+        )
+    }
+
+    private fun dp(value: Int): Int =
+        (value * resources.displayMetrics.density).toInt()
+
+    private fun rootFolder(): File = File(filesDir, "DR60")
+
+    private fun folderDirectory(): File = File(rootFolder(), folder).apply {
+        if (!exists()) mkdirs()
+    }
+
+    private fun filesInFolder(): List<File> {
+        return folderDirectory().listFiles()
+            ?.filter { it.isFile && it.extension.equals("wav", true) }
+            ?.sortedBy { fileNumber(it.name) }
+            ?: emptyList()
+    }
+
+    private fun fileNumber(name: String): Int {
+        return Regex("_(\\d+)").find(name)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+    }
+
+    private fun newRecordingFile(): File {
+        val next = (filesInFolder().maxOfOrNull { fileNumber(it.name) } ?: 0) + 1
+        return File(folderDirectory(), "DR60_" + String.format(Locale.US, "%03d", next) + ".wav")
+    }
+
+    private fun refreshFiles() {
+        if (!::filesContainer.isInitialized) return
+        filesContainer.removeAllViews()
+        val list = filesInFolder()
+        if (selectedFile != null && !selectedFile!!.exists()) selectedFile = null
+
+        if (list.isEmpty()) {
+            filesContainer.addView(TextView(this).apply {
+                text = "Папка " + folder + " пуста"
+                textSize = 12f
+                setTextColor(Color.LTGRAY)
+                gravity = Gravity.CENTER
+                setPadding(0, dp(14), 0, dp(14))
+            }, fullWidth(45))
+        } else {
+            list.asReversed().forEach { file ->
+                val selected = file == selectedFile
+                val button = makeButton(
+                    file.name + "    " + fileSizeLabel(file),
+                    if (selected) Color.rgb(83, 105, 87) else Color.rgb(75, 79, 81),
+                    Color.WHITE
+                ) {
+                    selectedFile = file
+                    playbackPosition = 0
+                    playbackSampleCount = 0
+                    playbackData = null
+                    seekBar.progress = 0
+                    updateSelectedLabel()
+                    refreshFiles()
+                }
+                val params = fullWidth(43).apply {
+                    bottomMargin = dp(4)
+                }
+                filesContainer.addView(button, params)
+            }
+        }
+        updateSelectedLabel()
+        lcd.folderLabel = folder
+        lcd.fileNumber = selectedFile?.let { fileNumber(it.name) } ?: 0
+        lcd.invalidate()
+    }
+
+    private fun fileSizeLabel(file: File): String {
+        val kb = file.length() / 1024L
+        return kb.toString() + " KB"
+    }
+
+    private fun updateSelectedLabel() {
+        if (!::selectedLabel.isInitialized) return
+        selectedLabel.text = selectedFile?.let {
+            "SELECTED: " + it.name + "  (" + fileSizeLabel(it) + ")"
+        } ?: "Нет выбранной записи"
+    }
+
+    private fun moveSelection(delta: Int) {
+        if (recording) {
+            toast("Сначала остановите запись")
+            return
+        }
+        val list = filesInFolder()
+        if (list.isEmpty()) {
+            toast("В папке нет записей")
+            return
+        }
+        val current = selectedFile?.let { list.indexOf(it) } ?: -1
+        val next = if (current < 0) {
+            if (delta >= 0) 0 else list.lastIndex
+        } else {
+            (current + delta).coerceIn(0, list.lastIndex)
+        }
+        selectedFile = list[next]
+        playbackData = null
+        playbackSampleCount = 0
+        playbackPosition = 0
+        seekBar.progress = 0
+        refreshFiles()
+    }
+
+    private fun confirmErase() {
+        val file = selectedFile
+        if (file == null || !file.exists()) {
+            toast("Нет выбранной записи")
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Удалить запись?")
+            .setMessage("Файл " + file.name + " будет удалён без возможности восстановления.")
+            .setNegativeButton("ОТМЕНА", null)
+            .setPositiveButton("УДАЛИТЬ") { _, _ ->
+                stopPlayback()
+                if (file.delete()) {
+                    selectedFile = null
+                    playbackData = null
+                    playbackSampleCount = 0
+                    refreshFiles()
+                    toast("Запись удалена")
+                } else {
+                    toast("Не удалось удалить файл")
+                }
+            }
+            .show()
+    }
+
+    private fun requestRecordPermissionAndStart() {
+        if (recording) {
+            toast("Запись уже идёт")
+            return
+        }
+        if (playbackThread?.isAlive == true) stopPlayback()
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            startRecording()
+        } else {
+            pendingPermissionStart = true
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_AUDIO) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (granted && pendingPermissionStart) {
+                pendingPermissionStart = false
+                startRecording()
+            } else {
+                pendingPermissionStart = false
+                toast("Разрешение на микрофон не предоставлено")
+            }
+        }
+    }
+
+    private fun createAudioRecord(): AudioRecord? {
+        val inputRate = INPUT_SAMPLE_RATE
+        val minimum = AudioRecord.getMinBufferSize(
+            inputRate,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        )
+        if (minimum <= 0) return null
+        val bufferSize = max(minimum * 2, 8192)
+        val sources = intArrayOf(
+            MediaRecorder.AudioSource.UNPROCESSED,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION
+        )
+        for (source in sources) {
+            val candidate = try {
+                AudioRecord(
+                    source,
+                    inputRate,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    bufferSize
+                )
+            } catch (_: Exception) {
+                null
+            }
+            if (candidate != null) {
+                if (candidate.state == AudioRecord.STATE_INITIALIZED) return candidate
+                candidate.release()
+            }
+        }
+        return null
+    }
+
+    private fun startRecording() {
+        if (recording) return
+        val target = newRecordingFile()
+        val recorder = createAudioRecord()
+        if (recorder == null) {
+            toast("Не удалось открыть микрофон")
+            return
+        }
+        val writer = try {
+            ImaAdpcmWaveWriter(target, mode.sampleRate)
+        } catch (error: Exception) {
+            recorder.release()
+            toast("Ошибка создания WAV: " + (error.message ?: "unknown"))
+            return
+        }
+
+        audioRecord = recorder
+        adpcmWriter = writer
+        selectedFile = target
+        recordedMillis = 0L
+        inputLevel = 0f
+        recordingStartedAt = SystemClock.elapsedRealtime()
+        recording = true
+        lcd.isRecording = true
+        refreshFiles()
+
+        try {
+            recorder.startRecording()
+        } catch (error: Exception) {
+            recording = false
+            recorder.release()
+            audioRecord = null
+            writer.close()
+            target.delete()
+            toast("Не удалось начать запись: " + (error.message ?: "unknown"))
+            return
+        }
+
+        recordThread = Thread {
+            val processor = Dr60Dsp(INPUT_SAMPLE_RATE, mode.sampleRate)
+            val input = ShortArray(1024)
+            try {
+                while (recording) {
+                    val count = recorder.read(input, 0, input.size, AudioRecord.READ_BLOCKING)
+                    if (count > 0 && recording) {
+                        val processed = processor.process(input, count)
+                        if (processed.isNotEmpty()) writer.writeSamples(processed, processed.size)
+                        inputLevel = processor.lastLevel
+                        recordedMillis = (SystemClock.elapsedRealtime() - recordingStartedAt)
+                            .coerceAtLeast(0L)
+                    } else if (count < 0 && recording) {
+                        break
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                recording = false
+                try {
+                    writer.finish()
+                } catch (_: Exception) {
+                    try {
+                        writer.close()
+                    } catch (_: Exception) {
+                    }
+                }
+                try {
+                    recorder.stop()
+                } catch (_: Exception) {
+                }
+                recorder.release()
+                if (audioRecord === recorder) audioRecord = null
+                adpcmWriter = null
+                ui.post {
+                    recordedMillis = (SystemClock.elapsedRealtime() - recordingStartedAt)
+                        .coerceAtLeast(0L)
+                    refreshFiles()
+                    toast("Запись сохранена: " + target.name)
+                }
+            }
+        }.apply {
+            name = "DR60-AudioRecord"
+            start()
+        }
+        toast("REC — запись началась (" + mode.label + ")")
+    }
+
+    private fun stopAll() {
+        if (recording) {
+            recording = false
+            try {
+                audioRecord?.stop()
+            } catch (_: Exception) {
+            }
+        }
+        stopPlayback()
+    }
+
+    private fun stopPlayback() {
+        playbackStopRequested = true
+        playbackPaused = false
+        try {
+            playbackTrack?.pause()
+            playbackTrack?.flush()
+            playbackTrack?.stop()
+        } catch (_: Exception) {
+        }
+        playbackTrack?.release()
+        playbackTrack = null
+        playbackData = null
+        playbackSampleCount = 0
+        pendingSeekSample = -1
+        playbackPosition = 0
+        playbackThread = null
+        seekBar.progress = 0
+        lcd.isPlaying = false
+    }
+
+    private fun togglePlayback() {
+        if (recording) {
+            toast("Сначала остановите запись")
+            return
+        }
+        val activeThread = playbackThread
+        if (activeThread != null && activeThread.isAlive) {
+            playbackPaused = !playbackPaused
+            if (playbackPaused) {
+                try {
+                    playbackTrack?.pause()
+                } catch (_: Exception) {
+                }
+                toast("PAUSE")
+            } else {
+                try {
+                    playbackTrack?.play()
+                } catch (_: Exception) {
+                }
+                toast("PLAY")
+            }
+            return
+        }
+        val file = selectedFile
+        if (file == null || !file.exists()) {
+            toast("Выберите запись")
+            return
+        }
+        playbackStopRequested = false
+        playbackPaused = false
+        pendingSeekSample = -1
+        playbackPosition = 0
+        playbackThread = Thread {
+            var track: AudioTrack? = null
+            try {
+                val decoded = ImaAdpcmWaveReader.decode(file)
+                playbackData = decoded.samples
+                playbackRate = decoded.sampleRate
+                playbackSampleCount = decoded.samples.size
+                val minimum = AudioTrack.getMinBufferSize(
+                    decoded.sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                )
+                if (minimum <= 0) throw IllegalStateException("AudioTrack sample rate unsupported")
+                val bufferBytes = max(minimum * 2, 4096)
+                track = AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(decoded.sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setTransferMode(AudioTrack.MODE_STREAM)
+                    .setBufferSizeInBytes(bufferBytes)
+                    .build()
+                if (track.state != AudioTrack.STATE_INITIALIZED) {
+                    throw IllegalStateException("AudioTrack initialization failed")
+                }
+                playbackTrack = track
+                track.play()
+                ui.post {
+                    lcd.isPlaying = true
+                    toast("PLAY — " + file.name)
+                }
+
+                var position = 0
+                while (!playbackStopRequested && position < decoded.samples.size) {
+                    val seek = pendingSeekSample
+                    if (seek >= 0) {
+                        position = seek.coerceIn(0, max(0, decoded.samples.lastIndex))
+                        pendingSeekSample = -1
+                        track.pause()
+                        track.flush()
+                        if (!playbackPaused) track.play()
+                    }
+                    if (playbackPaused) {
+                        Thread.sleep(45L)
+                        continue
+                    }
+                    val count = min(1024, decoded.samples.size - position)
+                    val written = track.write(
+                        decoded.samples,
+                        position,
+                        count,
+                        AudioTrack.WRITE_BLOCKING
+                    )
+                    if (written < 0) throw IllegalStateException("AudioTrack write error " + written)
+                    if (written == 0) {
+                        Thread.sleep(8L)
+                    } else {
+                        position += written
+                        playbackPosition = position
+                    }
+                }
+                if (!playbackStopRequested) {
+                    track.stop()
+                    playbackPosition = decoded.samples.size
+                }
+            } catch (error: Exception) {
+                ui.post { toast("Ошибка воспроизведения: " + (error.message ?: "unknown")) }
+            } finally {
+                try {
+                    track?.release()
+                } catch (_: Exception) {
+                }
+                if (playbackTrack === track) playbackTrack = null
+                playbackData = null
+                playbackSampleCount = 0
+                playbackPaused = false
+                playbackStopRequested = false
+                ui.post {
+                    lcd.isPlaying = false
+                    seekBar.progress = 0
+                    playbackThread = null
+                }
+            }
+        }.apply {
+            name = "DR60-AudioPlayback"
+            start()
+        }
+    }
+
+    private fun currentElapsedMillis(): Long {
+        return when {
+            recording -> (SystemClock.elapsedRealtime() - recordingStartedAt).coerceAtLeast(0L)
+            playbackSampleCount > 0 -> playbackPosition.toLong() * 1000L / max(1, playbackRate)
+            else -> recordedMillis
+        }
+    }
+
+    private fun formatTime(milliseconds: Long): String {
+        val seconds = milliseconds / 1000L
+        val minutes = seconds / 60L
+        return String.format(Locale.US, "%02d:%02d", minutes, seconds % 60L)
+    }
+
+    private fun toast(message: String) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    companion object {
+        private const val REQUEST_AUDIO = 501
+        private const val INPUT_SAMPLE_RATE = 48000
+    }
+
+    private inner class LcdView(context: android.content.Context) : View(context) {
+        var elapsedMillis = 0L
+        var level = 0f
+        var modeLabel = "SP"
+        var folderLabel = "A"
+        var fileNumber = 0
+        var isRecording = false
+        var isPlaying = false
+
+        private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = dp(3).toFloat()
+            color = Color.rgb(125, 130, 124)
+        }
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(38, 53, 45)
+            typeface = Typeface.create("monospace", Typeface.BOLD)
+        }
+        private val smallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(57, 70, 60)
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            textSize = dp(10).toFloat()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val box = RectF(dp(5).toFloat(), dp(5).toFloat(), width - dp(5).toFloat(), height - dp(5).toFloat())
+            backgroundPaint.shader = LinearGradient(
+                0f, 0f, 0f, height.toFloat(),
+                intArrayOf(
+                    Color.rgb(190, 199, 174),
+                    Color.rgb(157, 171, 146),
+                    Color.rgb(177, 186, 160)
+                ),
+                null,
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawRoundRect(box, dp(7).toFloat(), dp(7).toFloat(), backgroundPaint)
+            backgroundPaint.shader = null
+            canvas.drawRoundRect(box, dp(7).toFloat(), dp(7).toFloat(), borderPaint)
+
+            smallPaint.textSize = dp(10).toFloat()
+            canvas.drawText(if (isRecording) "REC  ●" else if (isPlaying) "PLAY  ▶" else "STOP", dp(18).toFloat(), dp(25).toFloat(), smallPaint)
+            canvas.drawText("HOLD", width * 0.42f, dp(25).toFloat(), smallPaint)
+            canvas.drawText("BAT  ▰▰", width - dp(72).toFloat(), dp(25).toFloat(), smallPaint)
+
+            textPaint.textSize = dp(47).toFloat()
+            val seconds = elapsedMillis / 1000L
+            val time = String.format(Locale.US, "%02d:%02d", seconds / 60L, seconds % 60L)
+            canvas.drawText(time, dp(18).toFloat(), height * 0.60f, textPaint)
+
+            textPaint.textSize = dp(16).toFloat()
+            canvas.drawText(modeLabel, width - dp(56).toFloat(), height * 0.60f, textPaint)
+            smallPaint.textSize = dp(10).toFloat()
+            canvas.drawText("FOLDER " + folderLabel, dp(18).toFloat(), height - dp(18).toFloat(), smallPaint)
+            canvas.drawText("FILE " + String.format(Locale.US, "%03d", fileNumber), width * 0.45f, height - dp(18).toFloat(), smallPaint)
+
+            val meterLeft = width * 0.55f
+            val meterTop = dp(39).toFloat()
+            val meterWidth = width * 0.38f
+            val bars = 8
+            for (i in 0 until bars) {
+                val barWidth = meterWidth / bars * 0.72f
+                val x = meterLeft + i * meterWidth / bars
+                val active = level > (i + 1) / bars.toFloat() * 0.75f
+                backgroundPaint.color = if (active) Color.rgb(47, 75, 48) else Color.argb(55, 42, 57, 45)
+                canvas.drawRect(
+                    x,
+                    meterTop + dp(2).toFloat(),
+                    x + barWidth,
+                    meterTop + dp(10 + i % 2 * 2).toFloat(),
+                    backgroundPaint
+                )
+            }
+            backgroundPaint.color = Color.TRANSPARENT
+        }
+    }
+}
+
+/**
+ * One-pole 2.8 kHz tone shaping, sample-rate conversion by sample selection,
+ * fast nonlinear AGC, hard gate and intentionally subtle analogue-like artifacts.
+ * The weak one-pole roll-off leaves audible aliasing instead of using a steep AA filter.
+ */
+private class Dr60Dsp(
+    private val inputRate: Int,
+    private val outputRate: Int
+) {
+    private val cutoffAlpha = (1.0 - kotlin.math.exp(-2.0 * PI * 2800.0 / inputRate)).toFloat()
+    private var lowPass = 0f
+    private var envelope = 120f
+    private var gain = 1f
+    private var phase = 0
+    private var humPhase = 0.0
+    private val random = Random(System.nanoTime())
+    private var previousOutput = 0f
+    var lastLevel = 0f
+        private set
+
+    fun process(input: ShortArray, count: Int): ShortArray {
+        val output = ShortArray(ceil(count.toDouble() * outputRate / inputRate).toInt() + 4)
+        var outIndex = 0
+        var peak = 0f
+        for (i in 0 until count) {
+            val raw = input[i].toFloat()
+            val magnitude = abs(raw)
+            envelope += (magnitude - envelope) * if (magnitude > envelope) 0.018f else 0.0015f
+            val wantedGain = (10500f / max(85f, envelope)).coerceIn(0.35f, 16f)
+            gain += (wantedGain - gain) * if (wantedGain > gain) 0.24f else 0.0035f
+
+            lowPass += cutoffAlpha * (raw - lowPass)
+            var shaped = lowPass * gain
+            shaped = shaped / (1f + abs(shaped) / 15500f) * 1.30f
+
+            // Hard gate: keeps low-level room noise, but cuts the residual floor near silence.
+            if (abs(lowPass) < 20f || abs(shaped) < 62f) shaped = 0f
+
+            phase += outputRate
+            if (phase >= inputRate) {
+                phase -= inputRate
+
+                // Low-level 50 Hz board/mains pickup. It is intentionally far below speech.
+                val hum = (17.0 * sin(humPhase)).toFloat()
+                humPhase += 2.0 * PI * 50.0 / outputRate
+                if (humPhase >= 2.0 * PI) humPhase -= 2.0 * PI
+
+                var sample = shaped + hum
+                // Rare one-sample ticks / tiny buffer-like discontinuities.
+                if (random.nextInt(90000) == 0) sample += random.nextInt(-1800, 1801).toFloat()
+                if (random.nextInt(150000) == 0) sample = previousOutput
+                sample = sample.coerceIn(-32768f, 32767f)
+                output[outIndex++] = sample.toInt().toShort()
+                previousOutput = sample
+                peak = max(peak, abs(sample))
+            }
+        }
+        lastLevel = (peak / 18000f).coerceIn(0f, 1f)
+        return output.copyOf(outIndex)
+    }
+}
+
+/**
+ * RIFF/WAVE writer using Microsoft IMA ADPCM (format tag 0x0011), mono blocks.
+ * Each block carries one 16-bit predictor, one step-index byte and 256 4-bit deltas.
+ */
+private class ImaAdpcmWaveWriter(
+    private val file: File,
+    private val sampleRate: Int
+) {
+    companion object {
+        private const val BLOCK_ALIGN = 132
+        private const val SAMPLES_PER_BLOCK = 257
+        private const val DATA_OFFSET = 60
+    }
+
+    private val raf = RandomAccessFile(file, "rw")
+    private val pending = ShortArray(SAMPLES_PER_BLOCK)
+    private var pendingCount = 0
+    private var samplesWritten = 0L
+    private var finished = false
+
+    init {
+        file.parentFile?.mkdirs()
+        raf.setLength(0)
+        writeFourCc("RIFF")
+        writeIntLE(0)
+        writeFourCc("WAVE")
+        writeFourCc("fmt ")
+        writeIntLE(20)
+        writeShortLE(0x0011)
+        writeShortLE(1)
+        writeIntLE(sampleRate)
+        writeIntLE(sampleRate * BLOCK_ALIGN / SAMPLES_PER_BLOCK)
+        writeShortLE(BLOCK_ALIGN)
+        writeShortLE(4)
+        writeShortLE(2)
+        writeShortLE(SAMPLES_PER_BLOCK)
+        writeFourCc("fact")
+        writeIntLE(4)
+        writeIntLE(0)
+        writeFourCc("data")
+        writeIntLE(0)
+        check(raf.filePointer == DATA_OFFSET.toLong())
+    }
+
+    @Synchronized
+    fun writeSamples(samples: ShortArray, count: Int) {
+        if (finished || count <= 0) return
+        var offset = 0
+        while (offset < count) {
+            val copyCount = min(SAMPLES_PER_BLOCK - pendingCount, count - offset)
+            System.arraycopy(samples, offset, pending, pendingCount, copyCount)
+            pendingCount += copyCount
+            offset += copyCount
+            samplesWritten += copyCount.toLong()
+            if (pendingCount == SAMPLES_PER_BLOCK) writeBlock()
+        }
+    }
+
+    @Synchronized
+    fun finish() {
+        if (finished) return
+        if (pendingCount > 0) {
+            val last = pending[pendingCount - 1]
+            for (i in pendingCount until SAMPLES_PER_BLOCK) pending[i] = last
+            writeBlock()
+        }
+        val fileLength = raf.length()
+        raf.seek(4)
+        writeIntLE((fileLength - 8L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+        raf.seek(48)
+        writeIntLE(samplesWritten.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+        raf.seek(56)
+        writeIntLE((fileLength - DATA_OFFSET).coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+        raf.fd.sync()
+        raf.close()
+        finished = true
+    }
+
+    @Synchronized
+    fun close() {
+        if (!finished) {
+            try {
+                raf.close()
+            } catch (_: Exception) {
+            }
+            finished = true
+        }
+    }
+
+    private fun writeBlock() {
+        if (pendingCount <= 0) return
+        var predictor = pending[0].toInt()
+        var index = 0
+        writeShortLE(predictor)
+        writeByte(index)
+        writeByte(0)
+        var lowNibble = -1
+        for (i in 1 until SAMPLES_PER_BLOCK) {
+            val encoded = ImaAdpcmCodec.encodeNibble(pending[i].toInt(), predictor, index)
+            predictor = encoded.predictor
+            index = encoded.index
+            val nibble = encoded.nibble
+            if (lowNibble < 0) {
+                lowNibble = nibble
+            } else {
+                writeByte((nibble shl 4) or lowNibble)
+                lowNibble = -1
+            }
+        }
+        if (lowNibble >= 0) writeByte(lowNibble)
+        pendingCount = 0
+    }
+
+    private fun writeFourCc(value: String) {
+        value.forEach { raf.writeByte(it.code) }
+    }
+
+    private fun writeByte(value: Int) {
+        raf.write(value and 0xff)
+    }
+
+    private fun writeShortLE(value: Int) {
+        writeByte(value)
+        writeByte(value ushr 8)
+    }
+
+    private fun writeIntLE(value: Int) {
+        writeByte(value)
+        writeByte(value ushr 8)
+        writeByte(value ushr 16)
+        writeByte(value ushr 24)
+    }
+}
+
+private data class EncodedNibble(
+    val nibble: Int,
+    val predictor: Int,
+    val index: Int
+)
+
+private data class ImaDecodedAudio(
+    val sampleRate: Int,
+    val samples: ShortArray
+)
+
+private object ImaAdpcmCodec {
+    private val stepTable = intArrayOf(
+        7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31,
+        34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97, 107, 118, 130, 143,
+        157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544,
+        598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878,
+        2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894,
+        6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818,
+        18500, 20350, 22385, 24623, 27086, 29794, 32767
+    )
+    private val indexTable = intArrayOf(-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8)
+
+    fun encodeNibble(sample: Int, predictorStart: Int, indexStart: Int): EncodedNibble {
+        var predictor = predictorStart
+        var index = indexStart
+        val step = stepTable[index]
+        var difference = sample - predictor
+        var nibble = 0
+        if (difference < 0) {
+            nibble = 8
+            difference = -difference
+        }
+        var delta = step shr 3
+        if (difference >= step) {
+            nibble = nibble or 4
+            difference -= step
+            delta += step
+        }
+        if (difference >= (step shr 1)) {
+            nibble = nibble or 2
+            difference -= step shr 1
+            delta += step shr 1
+        }
+        if (difference >= (step shr 2)) {
+            nibble = nibble or 1
+            delta += step shr 2
+        }
+        predictor += if ((nibble and 8) != 0) -delta else delta
+        predictor = predictor.coerceIn(-32768, 32767)
+        index = (index + indexTable[nibble]).coerceIn(0, 88)
+        return EncodedNibble(nibble, predictor, index)
+    }
+
+    fun decodeNibble(nibble: Int, predictorStart: Int, indexStart: Int): EncodedNibble {
+        val step = stepTable[indexStart]
+        var delta = step shr 3
+        if ((nibble and 4) != 0) delta += step
+        if ((nibble and 2) != 0) delta += step shr 1
+        if ((nibble and 1) != 0) delta += step shr 2
+        val predictor = (
+            predictorStart + if ((nibble and 8) != 0) -delta else delta
+        ).coerceIn(-32768, 32767)
+        val index = (indexStart + indexTable[nibble]).coerceIn(0, 88)
+        return EncodedNibble(nibble, predictor, index)
+    }
+}
+
+private object ImaAdpcmWaveReader {
+    fun decode(file: File): ImaDecodedAudio {
+        RandomAccessFile(file, "r").use { raf ->
+            if (readFourCc(raf) != "RIFF") throw IllegalArgumentException("Not a RIFF file")
+            readIntLE(raf)
+            if (readFourCc(raf) != "WAVE") throw IllegalArgumentException("Not a WAV file")
+
+            var formatTag = -1
+            var channels = 0
+            var sampleRate = 0
+            var bitsPerSample = 0
+            var blockAlign = 0
+            var samplesPerBlock = 0
+            var declaredSamples = -1L
+            var dataOffset = -1L
+            var dataLength = -1L
+
+            while (raf.filePointer + 8 <= raf.length()) {
+                val chunkId = readFourCc(raf)
+                val chunkSize = readIntLE(raf).toLong() and 0xffffffffL
+                val chunkStart = raf.filePointer
+                when (chunkId) {
+                    "fmt " -> {
+                        formatTag = readShortLE(raf)
+                        channels = readShortLE(raf)
+                        sampleRate = readIntLE(raf)
+                        readIntLE(raf)
+                        blockAlign = readShortLE(raf)
+                        bitsPerSample = readShortLE(raf)
+                        if (chunkSize >= 20) {
+                            val extraSize = readShortLE(raf)
+                            if (extraSize >= 2) samplesPerBlock = readShortLE(raf)
+                        }
+                    }
+                    "fact" -> {
+                        if (chunkSize >= 4) declaredSamples = readIntLE(raf).toLong() and 0xffffffffL
+                    }
+                    "data" -> {
+                        dataOffset = chunkStart
+                        dataLength = chunkSize
+                    }
+                }
+                raf.seek(chunkStart + chunkSize + (chunkSize and 1L))
+            }
+
+            if (formatTag != 0x0011 || channels != 1 || bitsPerSample != 4) {
+                throw IllegalArgumentException("Unsupported WAV encoding")
+            }
+            if (sampleRate <= 0 || blockAlign < 5 || samplesPerBlock < 2 ||
+                dataOffset < 0 || dataLength < 0
+            ) {
+                throw IllegalArgumentException("Invalid IMA ADPCM WAV header")
+            }
+            val blockCount = ceil(dataLength.toDouble() / blockAlign.toDouble()).toInt()
+            val maximumSamples = blockCount.toLong() * samplesPerBlock
+            val sampleCount = if (declaredSamples >= 0) min(maximumSamples, declaredSamples).toInt()
+                else maximumSamples.toInt()
+            val output = ShortArray(sampleCount)
+            raf.seek(dataOffset)
+            var outputIndex = 0
+
+            repeat(blockCount) {
+                val remainingBytes = (raf.length() - raf.filePointer).toInt()
+                if (remainingBytes < 4) return@repeat
+                var predictor = readShortSignedLE(raf)
+                var index = raf.readUnsignedByte().coerceIn(0, 88)
+                raf.readUnsignedByte()
+                if (outputIndex < output.size) output[outputIndex++] = predictor.toShort()
+
+                var bytesInBlock = min(blockAlign - 4, (raf.length() - raf.filePointer).toInt())
+                while (bytesInBlock > 0 && outputIndex < output.size) {
+                    val packed = raf.readUnsignedByte()
+                    bytesInBlock--
+                    val low = packed and 0x0f
+                    val decodedLow = ImaAdpcmCodec.decodeNibble(low, predictor, index)
+                    predictor = decodedLow.predictor
+                    index = decodedLow.index
+                    output[outputIndex++] = predictor.toShort()
+                    if (outputIndex < output.size) {
+                        val high = (packed ushr 4) and 0x0f
+                        val decodedHigh = ImaAdpcmCodec.decodeNibble(high, predictor, index)
+                        predictor = decodedHigh.predictor
+                        index = decodedHigh.index
+                        output[outputIndex++] = predictor.toShort()
+                    }
+                }
+                val blockEnd = min(dataOffset + dataLength, dataOffset + (it + 1L) * blockAlign)
+                if (raf.filePointer < blockEnd) raf.seek(blockEnd)
+            }
+            if (outputIndex < output.size) return ImaDecodedAudio(sampleRate, output.copyOf(outputIndex))
+            return ImaDecodedAudio(sampleRate, output)
+        }
+    }
+
+    private fun readFourCc(raf: RandomAccessFile): String {
+        val bytes = ByteArray(4)
+        raf.readFully(bytes)
+        return String(bytes, Charsets.US_ASCII)
+    }
+
+    private fun readIntLE(raf: RandomAccessFile): Int {
+        val b0 = raf.readUnsignedByte()
+        val b1 = raf.readUnsignedByte()
+        val b2 = raf.readUnsignedByte()
+        val b3 = raf.readUnsignedByte()
+        return b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24)
+    }
+
+    private fun readShortLE(raf: RandomAccessFile): Int {
+        val b0 = raf.readUnsignedByte()
+        val b1 = raf.readUnsignedByte()
+        return b0 or (raf.readUnsignedByte() shl 8)
+    }
+
+    private fun readShortSignedLE(raf: RandomAccessFile): Int {
+        return readShortLE(raf).toShort().toInt()
+    }
+}
