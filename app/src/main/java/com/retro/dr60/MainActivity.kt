@@ -78,6 +78,12 @@ class MainActivity : Activity(), SensorEventListener {
     private var magneticSensor: Sensor? = null
     private var accelerometerSensor: Sensor? = null
     private var lightSensor: Sensor? = null
+    private var rotationSensor: Sensor? = null
+    private lateinit var radarView: MagneticRadarView
+    private lateinit var radarDirectionLabel: TextView
+    private val latestDeviceMagnetic = FloatArray(3)
+    private var latestEarthField = FloatArray(3)
+    private var latestEarthFieldReady = false
     private lateinit var magneticLabel: TextView
     private lateinit var motionLabel: TextView
     private lateinit var lightLabel: TextView
@@ -138,6 +144,7 @@ class MainActivity : Activity(), SensorEventListener {
         magneticSensor = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
         accelerometerSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         lightSensor = sensorManager.getDefaultSensor(Sensor.TYPE_LIGHT)
+        rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
         buildInterface()
         refreshFiles()
         ui.post(clockUpdater)
@@ -325,6 +332,11 @@ class MainActivity : Activity(), SensorEventListener {
         column.addView(magneticBaselineLabel, fullWidth(27))
         magneticGraph = MagneticGraphView(this)
         column.addView(magneticGraph, fullWidth(118))
+        column.addView(caption("COMPASS RADAR • MAGNETIC FIELD CHANGE"), fullWidth(28))
+        radarView = MagneticRadarView(this)
+        column.addView(radarView, fullWidth(270))
+        radarDirectionLabel = sensorValueText("DIRECTION: WAITING FOR CALIBRATION")
+        column.addView(radarDirectionLabel, fullWidth(30))
         val sensorControls = horizontalRow()
         sensorControls.addView(
             makeButton("START SCAN", Color.rgb(72, 105, 79), Color.WHITE) { startSensorScan() },
@@ -452,6 +464,8 @@ class MainActivity : Activity(), SensorEventListener {
             registered = sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) || registered
             lightLabel.text = "LIGHT: waiting..."
         } ?: run { lightLabel.text = "LIGHT: NOT AVAILABLE" }
+        rotationSensor?.let { registered = sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) || registered }
+        latestEarthFieldReady = false
         sensorStatusLabel.text = if (registered) "SCANNING • LIVE HARDWARE DATA" else "NO SUPPORTED SENSORS"
         sensorEventLabel.text = "EVENT: calibrate before monitoring"
         magneticBaselineLabel.text = "BASELINE: press CALIBRATE 20s"
@@ -496,64 +510,60 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onSensorChanged(event: SensorEvent) {
         if (!sensorScanActive) return
         when (event.sensor.type) {
+            Sensor.TYPE_ROTATION_VECTOR -> {
+                val rotation = FloatArray(9)
+                SensorManager.getRotationMatrixFromVector(rotation, event.values)
+                val x = latestDeviceMagnetic[0]; val y = latestDeviceMagnetic[1]; val z = latestDeviceMagnetic[2]
+                latestEarthField[0] = rotation[0] * x + rotation[1] * y + rotation[2] * z
+                latestEarthField[1] = rotation[3] * x + rotation[4] * y + rotation[5] * z
+                latestEarthField[2] = rotation[6] * x + rotation[7] * y + rotation[8] * z
+                latestEarthFieldReady = true
+            }
             Sensor.TYPE_MAGNETIC_FIELD -> {
-                val x = event.values[0]
-                val y = event.values[1]
-                val z = event.values[2]
-                val magnitude = kotlin.math.sqrt(x * x + y * y + z * z)
-                magneticLabel.text = String.format(
-                    Locale.US, "MAG FIELD: %.1f µT  X %.1f Y %.1f Z %.1f", magnitude, x, y, z
-                )
+                latestDeviceMagnetic[0] = event.values[0]; latestDeviceMagnetic[1] = event.values[1]; latestDeviceMagnetic[2] = event.values[2]
+                val magnitude = kotlin.math.sqrt(event.values[0]*event.values[0] + event.values[1]*event.values[1] + event.values[2]*event.values[2])
+                magneticLabel.text = String.format(Locale.US, "MAG FIELD: %.1f µT  X %.1f Y %.1f Z %.1f", magnitude, event.values[0], event.values[1], event.values[2])
+                if (!latestEarthFieldReady) { magneticBaselineLabel.text = "COMPASS: waiting for orientation sensor"; return }
+                val ex = latestEarthField[0]; val ey = latestEarthField[1]; val ez = latestEarthField[2]
                 if (calibrationStartedAt > 0L) {
-                    calibrationX += x
-                    calibrationY += y
-                    calibrationZ += z
-                    calibrationCount++
+                    calibrationX += ex; calibrationY += ey; calibrationZ += ez; calibrationCount++
                     val elapsed = SystemClock.elapsedRealtime() - calibrationStartedAt
                     val remaining = max(0L, 20000L - elapsed) / 1000L
                     magneticBaselineLabel.text = "CALIBRATING: ${remaining}s • samples $calibrationCount"
                     if (elapsed >= 20000L && calibrationCount > 0) {
-                        baselineX = (calibrationX / calibrationCount).toFloat()
-                        baselineY = (calibrationY / calibrationCount).toFloat()
-                        baselineZ = (calibrationZ / calibrationCount).toFloat()
-                        baselineReady = true
-                        calibrationStartedAt = 0L
-                        baselineMagnitude = kotlin.math.sqrt(
-                            baselineX * baselineX + baselineY * baselineY + baselineZ * baselineZ
-                        )
-                        magneticBaselineLabel.text = String.format(
-                            Locale.US, "BASELINE: %.1f µT • READY", baselineMagnitude
-                        )
-                        sensorEventLabel.text = "EVENT: baseline calibrated"
-                        addSensorLog(String.format(Locale.US, "Baseline set: %.1f µT", baselineMagnitude))
+                        baselineX = (calibrationX / calibrationCount).toFloat(); baselineY = (calibrationY / calibrationCount).toFloat(); baselineZ = (calibrationZ / calibrationCount).toFloat()
+                        baselineReady = true; calibrationStartedAt = 0L
+                        baselineMagnitude = kotlin.math.sqrt(baselineX*baselineX + baselineY*baselineY + baselineZ*baselineZ)
+                        magneticBaselineLabel.text = String.format(Locale.US, "BASELINE: %.1f µT • READY", baselineMagnitude)
+                        sensorEventLabel.text = "EVENT: baseline calibrated"; radarDirectionLabel.text = "DIRECTION: MONITORING"
+                        radarView.clearDetection(); addSensorLog(String.format(Locale.US, "Compass baseline set: %.1f µT", baselineMagnitude))
                     }
                 } else if (baselineReady) {
-                    // Compare field magnitude, not XYZ vector direction: rotating the
-                    // phone should not look like a magnetic disturbance by itself.
-                    val deviation = abs(magnitude - baselineMagnitude)
+                    val dx = ex - baselineX; val dy = ey - baselineY; val dz = ez - baselineZ
+                    val deviation = kotlin.math.sqrt(dx*dx + dy*dy + dz*dz)
+                    val horizontal = kotlin.math.sqrt(dx*dx + dy*dy)
+                    val bearing = ((Math.toDegrees(kotlin.math.atan2(dx.toDouble(), dy.toDouble())) + 360.0) % 360.0).toFloat()
+                    val direction = compassDirection(bearing)
                     magneticGraph.addSample(deviation)
-                    magneticBaselineLabel.text = String.format(Locale.US, "DEVIATION FROM BASELINE: %.1f µT", deviation)
+                    magneticBaselineLabel.text = String.format(Locale.US, "DEVIATION: %.1f µT", deviation)
+                    val active = deviation >= 8.0f && horizontal >= 3.0f
+                    radarView.setDetection(if (active) bearing else null, deviation)
+                    radarDirectionLabel.text = if (active) String.format(Locale.US, "CHANGE VECTOR: %s  %.0f°  •  %.1f µT", direction, bearing, deviation) else "DIRECTION: NO SIGNIFICANT DEVIATION"
                     val now = SystemClock.elapsedRealtime()
-                    if (deviation >= 8.0f && now - lastMagneticEventAt >= 3000L) {
-                        sensorEventLabel.text = String.format(Locale.US, "FIELD DEVIATION: +%.1f µT", deviation)
-                        addSensorLog(String.format(Locale.US, "Deviation %.1f µT", deviation))
-                        lastMagneticEventAt = now
+                    if (active && now - lastMagneticEventAt >= 3000L) {
+                        sensorEventLabel.text = String.format(Locale.US, "FIELD CHANGE: %s %.1f µT", direction, deviation)
+                        addSensorLog(String.format(Locale.US, "%s %.0f° • deviation %.1f µT", direction, bearing, deviation)); lastMagneticEventAt = now
                     }
-                } else {
-                    magneticBaselineLabel.text = "BASELINE: not calibrated"
-                }
-                previousMagnetic = floatArrayOf(x, y, z)
+                } else { magneticBaselineLabel.text = "BASELINE: not calibrated" }
             }
-            Sensor.TYPE_ACCELEROMETER -> {
-                motionLabel.text = String.format(
-                    Locale.US, "ACCEL: X %.2f Y %.2f Z %.2f m/s²",
-                    event.values[0], event.values[1], event.values[2]
-                )
-            }
-            Sensor.TYPE_LIGHT -> {
-                lightLabel.text = String.format(Locale.US, "LIGHT: %.1f lux", event.values[0])
-            }
+            Sensor.TYPE_ACCELEROMETER -> motionLabel.text = String.format(Locale.US, "ACCEL: X %.2f Y %.2f Z %.2f m/s²", event.values[0], event.values[1], event.values[2])
+            Sensor.TYPE_LIGHT -> lightLabel.text = String.format(Locale.US, "LIGHT: %.1f lux", event.values[0])
         }
+    }
+
+    private fun compassDirection(degrees: Float): String {
+        val names = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+        return names[((degrees + 22.5f) / 45f).toInt() % 8]
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
@@ -1653,6 +1663,33 @@ private object ImaAdpcmWaveReader {
     }
 }
 
+private class MagneticRadarView(context: android.content.Context) : View(context) {
+    private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(75, 150, 91); style = Paint.Style.STROKE; strokeWidth = 1.2f }
+    private val sweep = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(150, 92, 255, 118); strokeWidth = 2f }
+    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(151, 232, 160); textSize = 11f * resources.displayMetrics.scaledDensity; typeface = Typeface.MONOSPACE }
+    private val blip = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 72, 55); style = Paint.Style.FILL }
+    private var bearing: Float? = null; private var strength = 0f; private var sweepAngle = 0f
+    private val density = resources.displayMetrics.density
+    fun setDetection(direction: Float?, value: Float) { bearing = direction; strength = value; postInvalidate() }
+    fun clearDetection() { bearing = null; strength = 0f; invalidate() }
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas); canvas.drawColor(Color.rgb(7, 22, 13))
+        val cx = width / 2f; val cy = height / 2f; val radius = min(width * 0.39f, height * 0.39f)
+        for (r in 1..3) canvas.drawCircle(cx, cy, radius * r / 3f, grid)
+        canvas.drawLine(cx-radius, cy, cx+radius, cy, grid); canvas.drawLine(cx, cy-radius, cx, cy+radius, grid)
+        canvas.drawText("N", cx-4f, cy-radius-7f, text); canvas.drawText("S", cx-4f, cy+radius+18f, text)
+        canvas.drawText("W", cx-radius-18f, cy+4f, text); canvas.drawText("E", cx+radius+8f, cy+4f, text)
+        val angle = Math.toRadians(sweepAngle.toDouble())
+        canvas.drawLine(cx, cy, cx+kotlin.math.sin(angle).toFloat()*radius, cy-kotlin.math.cos(angle).toFloat()*radius, sweep)
+        bearing?.let {
+            val rad = Math.toRadians(it.toDouble()); val dist = radius * (0.48f + (strength/40f).coerceIn(0f,0.48f))
+            val x = cx+kotlin.math.sin(rad).toFloat()*dist; val y = cy-kotlin.math.cos(rad).toFloat()*dist
+            canvas.drawCircle(x,y,7f*density,blip); canvas.drawCircle(x,y,13f*density,grid)
+            canvas.drawText(String.format(Locale.US,"%.1f µT",strength),x+10f,y-8f,text)
+        }
+        sweepAngle=(sweepAngle+2.5f)%360f; postInvalidateDelayed(45L)
+    }
+}
 private class MagneticGraphView(context: android.content.Context) : View(context) {
     private val values = ArrayList<Float>()
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
