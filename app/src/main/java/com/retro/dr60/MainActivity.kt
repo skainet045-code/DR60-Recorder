@@ -96,6 +96,7 @@ class MainActivity : Activity(), SensorEventListener {
     private var baselineX = 0f
     private var baselineY = 0f
     private var baselineZ = 0f
+    private var baselineMagnitude = 0f
     private var baselineReady = false
     private val sensorLogEntries = mutableListOf<String>()
 
@@ -152,12 +153,11 @@ class MainActivity : Activity(), SensorEventListener {
         } catch (_: Exception) {
         }
         try {
-            playbackTrack?.pause()
-            playbackTrack?.stop()
-        } catch (_: Exception) {
+            recordThread?.join(1200L)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
         }
-        audioRecord?.release()
-        playbackTrack?.release()
+        stopPlayback()
         super.onDestroy()
     }
 
@@ -173,8 +173,9 @@ class MainActivity : Activity(), SensorEventListener {
         }
         page.addView(column)
         page.setOnApplyWindowInsetsListener { _, insets ->
+            val topInset = insets.systemWindowInsetTop
             val bottomInset = insets.systemWindowInsetBottom
-            column.setPadding(dp(16), dp(12), dp(16), dp(22) + bottomInset)
+            column.setPadding(dp(16), dp(12) + topInset, dp(16), dp(22) + bottomInset)
             insets
         }
 
@@ -516,16 +517,19 @@ class MainActivity : Activity(), SensorEventListener {
                         baselineZ = (calibrationZ / calibrationCount).toFloat()
                         baselineReady = true
                         calibrationStartedAt = 0L
-                        val baseMagnitude = kotlin.math.sqrt(baselineX * baselineX + baselineY * baselineY + baselineZ * baselineZ)
-                        magneticBaselineLabel.text = String.format(Locale.US, "BASELINE: %.1f µT • READY", baseMagnitude)
+                        baselineMagnitude = kotlin.math.sqrt(
+                            baselineX * baselineX + baselineY * baselineY + baselineZ * baselineZ
+                        )
+                        magneticBaselineLabel.text = String.format(
+                            Locale.US, "BASELINE: %.1f µT • READY", baselineMagnitude
+                        )
                         sensorEventLabel.text = "EVENT: baseline calibrated"
-                        addSensorLog(String.format(Locale.US, "Baseline set: %.1f µT", baseMagnitude))
+                        addSensorLog(String.format(Locale.US, "Baseline set: %.1f µT", baselineMagnitude))
                     }
                 } else if (baselineReady) {
-                    val dx = x - baselineX
-                    val dy = y - baselineY
-                    val dz = z - baselineZ
-                    val deviation = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+                    // Compare field magnitude, not XYZ vector direction: rotating the
+                    // phone should not look like a magnetic disturbance by itself.
+                    val deviation = abs(magnitude - baselineMagnitude)
                     magneticGraph.addSample(deviation)
                     magneticBaselineLabel.text = String.format(Locale.US, "DEVIATION FROM BASELINE: %.1f µT", deviation)
                     val now = SystemClock.elapsedRealtime()
@@ -830,6 +834,10 @@ class MainActivity : Activity(), SensorEventListener {
 
     private fun startRecording() {
         if (recording) return
+        if (recordThread?.isAlive == true) {
+            toast("Предыдущая запись ещё завершается")
+            return
+        }
         val target = newRecordingFile()
         val recorder = createAudioRecord()
         if (recorder == null) {
@@ -870,7 +878,8 @@ class MainActivity : Activity(), SensorEventListener {
             val selectedMode = mode
             val processor = when (selectedMode) {
                 RecordMode.WIDE -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate, 11200.0)
-                else -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate)
+                RecordMode.LP -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate, 1700.0)
+                RecordMode.SP -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate, 2500.0)
             }
             val wideProcessor = if (selectedMode == RecordMode.WIDE) {
                 WideSpectrumHeterodyne(INPUT_SAMPLE_RATE)
@@ -954,21 +963,30 @@ class MainActivity : Activity(), SensorEventListener {
     private fun stopPlayback() {
         playbackStopRequested = true
         playbackPaused = false
+        val activeThread = playbackThread
         try {
             playbackTrack?.pause()
             playbackTrack?.flush()
-            playbackTrack?.stop()
         } catch (_: Exception) {
         }
-        playbackTrack?.release()
-        playbackTrack = null
-        playbackData = null
-        playbackSampleCount = 0
-        pendingSeekSample = -1
-        playbackPosition = 0
-        playbackThread = null
-        seekBar.progress = 0
-        lcd.isPlaying = false
+        // The playback worker owns and releases its AudioTrack. Do not release it
+        // from the UI thread while a blocking write may still be in progress.
+        if (activeThread != null && activeThread !== Thread.currentThread()) {
+            try {
+                activeThread.join(1200L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        if (activeThread == null || !activeThread.isAlive) {
+            playbackData = null
+            playbackSampleCount = 0
+            pendingSeekSample = -1
+            playbackPosition = 0
+            playbackThread = null
+        }
+        if (::seekBar.isInitialized) seekBar.progress = 0
+        if (::lcd.isInitialized) lcd.isPlaying = false
     }
 
     private fun togglePlayback() {
@@ -978,6 +996,10 @@ class MainActivity : Activity(), SensorEventListener {
         }
         val activeThread = playbackThread
         if (activeThread != null && activeThread.isAlive) {
+            if (playbackStopRequested) {
+                toast("Остановка воспроизведения…")
+                return
+            }
             playbackPaused = !playbackPaused
             if (playbackPaused) {
                 try {
