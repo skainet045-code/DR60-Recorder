@@ -1041,7 +1041,10 @@ private class Dr60Dsp(
             // UNPROCESSED can be exceptionally quiet on some Samsung audio paths.
             // Apply 12x analogue-style input gain, then a smooth pre-AGC limiter.
             val raw = input[i].toFloat()
-            val amplified = raw * 12.0f
+            // A tiny analogue noise floor prevents a perfectly quiet digital input
+            // from collapsing to silence; the upward AGC raises it in pauses.
+            val floorNoise = random.nextInt(-10, 11).toFloat()
+            val amplified = raw * 12.0f + floorNoise
             val preLimited = amplified / (1.0f + abs(amplified) / 30000.0f)
 
             val magnitude = abs(preLimited)
