@@ -187,4 +187,5 @@
     <string name="mic_configured_rate">Configured AudioRecord rate: %1$d Hz</string>
     <string name="mic_route_query_failed">Route query failed: %1$s</string>
     <string name="mic_routing_caveat">IMPORTANT: listed microphones are hardware endpoints Android exposes; this does not mean the app records all of them simultaneously. Android/OEM routing decides the active microphone path.</string>
+    <string name="not_reported">not reported</string>
 </resources>
