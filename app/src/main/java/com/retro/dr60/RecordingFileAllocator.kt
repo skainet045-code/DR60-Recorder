@@ -15,7 +15,7 @@ internal object RecordingFileAllocator {
             throw IllegalStateException("Recording path is not a directory: $directory")
         }
 
-        val pattern = Regex("^DR60_(\d+)\.wav$", RegexOption.IGNORE_CASE)
+        val pattern = Regex("^DR60_([0-9]+)[.]wav$", RegexOption.IGNORE_CASE)
         var highest = directory.listFiles()
             ?.asSequence()
             ?.filter { it.isFile }
