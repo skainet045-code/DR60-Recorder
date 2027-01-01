@@ -3128,6 +3128,10 @@ private class MagneticRadarView(context: android.content.Context) : View(context
     private val frame = object : Runnable {
         override fun run() {
             if (!isAttachedToWindow) return
+            if (!live && anomalies.isEmpty()) {
+                invalidate()
+                return
+            }
             val now = SystemClock.elapsedRealtime()
             if (live) {
                 sweepAngle = ((now % 3000L).toFloat() / 3000f) * (2f * Math.PI.toFloat()) - Math.PI.toFloat() / 2f
@@ -3150,7 +3154,12 @@ private class MagneticRadarView(context: android.content.Context) : View(context
     }
 
     fun setDetection(x: Float, y: Float, value: Float, anomalyConfirmed: Boolean) {
+        val wasLive = live
         live = true
+        if (!wasLive && isAttachedToWindow) {
+            handler.removeCallbacks(frame)
+            handler.post(frame)
+        }
         currentDeviation = value.coerceAtLeast(0f)
         val now = SystemClock.elapsedRealtime()
         if (anomalyConfirmed && RadarDetectionPolicy.isAnomaly(value) && now - lastEventAt >= 650L) {
@@ -3167,12 +3176,19 @@ private class MagneticRadarView(context: android.content.Context) : View(context
         live = false
         currentDeviation = 0f
         anomalies.clear()
+        handler.removeCallbacks(frame)
         invalidate()
     }
 
     fun setScanning(scanning: Boolean) {
         live = scanning
-        if (!scanning) currentDeviation = 0f
+        if (scanning && isAttachedToWindow) {
+            handler.removeCallbacks(frame)
+            handler.post(frame)
+        } else {
+            currentDeviation = 0f
+            handler.removeCallbacks(frame)
+        }
         invalidate()
     }
 
