@@ -309,7 +309,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         ui.removeCallbacks(clockUpdater)
         stopAll()
         stopSensorScan()
-        stopCamera()
+        stopCamera(clearPendingPermission = false)
         super.onStop()
     }
 
@@ -1487,9 +1487,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun stopCamera() {
+    private fun stopCamera(clearPendingPermission: Boolean = true) {
         cameraEnabled = false
-        pendingCameraPermission = false
+        if (clearPendingPermission) pendingCameraPermission = false
         try { cameraProvider?.unbindAll() } catch (error: Exception) { Log.w("GHOST_HUNTER", "Camera stop warning", error) }
         imageCapture = null
         previousCameraLuma = null
