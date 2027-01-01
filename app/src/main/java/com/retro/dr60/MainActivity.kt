@@ -19,6 +19,7 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.ActivityResultLauncher
@@ -413,13 +414,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         lcd.setOnTouchListener { _, event ->
             val holdLeft = widthOf(lcd) * 0.30f
             val holdRight = widthOf(lcd) * 0.62f
-            if (event.action == android.view.MotionEvent.ACTION_UP &&
-                event.y <= dp(36) && event.x >= holdLeft && event.x <= holdRight
-            ) {
-                holdEnabled = !holdEnabled
-                lcd.holdEnabled = holdEnabled
-                lcd.invalidate()
-                toast(if (holdEnabled) "HOLD enabled — REC / STOP / ERASE / FOLDER locked" else "HOLD released")
+            val hitHold = event.y <= dp(36) && event.x >= holdLeft && event.x <= holdRight
+            if (hitHold) {
+                if (event.action == android.view.MotionEvent.ACTION_UP) {
+                    holdEnabled = !holdEnabled
+                    lcd.holdEnabled = holdEnabled
+                    lcd.invalidate()
+                    toast(if (holdEnabled) "HOLD enabled — REC / STOP / ERASE / FOLDER locked" else "HOLD released")
+                }
                 true
             } else false
         }
@@ -834,10 +836,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             return
         }
         sensorScanActive = true
+        sensorScanStartedAt = SystemClock.elapsedRealtime()
         lastMagneticSampleAt = 0L
         magneticDataStale = false
         ui.removeCallbacks(sensorHealthTicker)
-        ui.post(sensorHealthTicker)
+        ui.postDelayed(sensorHealthTicker, 1000L)
         previousMagnetic = null
         baselineReady = false
         calibrationStartedAt = 0L
@@ -870,7 +873,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         sensorStatusLabel.text = if (magneticRegistered) {
             if (rotationRegistered) "SCANNING • MAG + COMPASS" else "SCANNING • MAG ONLY"
         } else "ERROR: NO MAGNETOMETER"
-        sensorEventLabel.text = if (magneticRegistered) "EVENT: calibrate before monitoring" else "EVENT: this device has no magnetometer"
+        sensorEventLabel.text = if (magneticRegistered) "EVENT: live scan started • press CALIBRATE 20s for baseline" else "EVENT: this device has no magnetometer"
         magneticBaselineLabel.text = if (magneticRegistered) "BASELINE: press CALIBRATE 20s" else "BASELINE: unavailable"
         addSensorLog(if (magneticRegistered) "Scan started" else "Scan failed: no magnetometer")
         if (!magneticRegistered) {
@@ -1027,7 +1030,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                         addSensorLog(String.format(Locale.US, "Magnitude change %.2f µT", deviation))
                         lastMagneticEventAt = now
                     }
-                } else { magneticBaselineLabel.text = "BASELINE: not calibrated" }
+                } else {
+                    magneticBaselineLabel.text = "BASELINE: not calibrated"
+                    radarView.setDetection(0f, 0f, 0f, false)
+                    sensorEventLabel.text = "EVENT: live magnetic data • press CALIBRATE 20s"
+                }
             }
             Sensor.TYPE_ACCELEROMETER -> if (event.values.size >= 3) motionLabel.text = String.format(Locale.US, "ACCEL: X %.2f Y %.2f Z %.2f m/s²", event.values[0], event.values[1], event.values[2])
             Sensor.TYPE_LIGHT -> if (event.values.isNotEmpty()) lightLabel.text = String.format(Locale.US, "LIGHT: %.1f lux", event.values[0])
@@ -1176,10 +1183,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 ) {
                     stopPlayback()
                     selectedFile = file
+                    recordedMillis = 0L
                     playbackPosition = 0
                     playbackSampleCount = 0
                     playbackData = null
                     seekBar.progress = 0
+                    playbackTimeLabel.text = "00:00 / 00:00"
                     updateSelectedLabel()
                     refreshFiles()
                 }
@@ -1257,10 +1266,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                             stopPlayback()
                             folder = file.parentFile?.name ?: folder
                             selectedFile = file
+                            recordedMillis = 0L
                             playbackPosition = 0
                             playbackSampleCount = 0
                             playbackData = null
                             seekBar.progress = 0
+                            if (::playbackTimeLabel.isInitialized) playbackTimeLabel.text = "00:00 / 00:00"
                             refreshFiles()
                             toast(getString(R.string.recording_selected, file.name))
                         } else toast(getString(R.string.recording_file_missing, path))
@@ -1299,6 +1310,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         stopPlayback()
         selectedFile = list[next]
+        recordedMillis = 0L
         playbackData = null
         playbackSampleCount = 0
         playbackPosition = 0
@@ -1407,6 +1419,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 } else {
                     report.append("${route.productName} • device ID ${route.id} • type ${route.type}\n")
                     report.append("Rates: ${route.sampleRates?.joinToString() ?: "not specified"}\n")
+                    report.append("Configured AudioRecord rate: ${activeRecorder.sampleRate} Hz\n")
                     report.append("Channels: ${route.channelCounts?.joinToString() ?: "not specified"}\n")
                 }
             } catch (error: Exception) {
@@ -1799,7 +1812,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 if (audioRecord === recorder) audioRecord = null
                 adpcmWriter = null
                 val capturedDurationMillis = outputSamplesWritten * 1000L / max(1, selectedMode.sampleRate)
-                Log.i("GHOST_HUNTER", "AUDIO METRICS requestedInput=$INPUT_SAMPLE_RATE actualInput=$actualInputRate outputRate=${selectedMode.sampleRate} inputSamples=$inputSamplesRead outputSamples=$outputSamplesWritten durationMs=$capturedDurationMillis fileBytes=${target.length()}")
+                Log.i("GHOST_HUNTER", "AUDIO METRICS requestedInput=$INPUT_SAMPLE_RATE actualInput=$actualInputRate outputRate=${selectedMode.sampleRate} inputSamples=$inputSamplesRead outputSamples=$outputSamplesWritten durationMs=$capturedDurationMillis fileBytes=${target.length()} expectedAdpcmBytes=${WavAdpcmContract.estimatedFileBytes(outputSamplesWritten)}")
                 ui.post {
                     recordedMillis = capturedDurationMillis
                     selectedFile = target
