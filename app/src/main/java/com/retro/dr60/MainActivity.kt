@@ -100,13 +100,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private val cameraExecutor = Executors.newSingleThreadExecutor()
     private var cameraProvider: ProcessCameraProvider? = null
     private var imageCapture: ImageCapture? = null
-    private var cameraEnabled = false
+    @Volatile private var cameraEnabled = false
     private var pendingCameraPermission = false
-    private var cameraMode = CameraMode.RAW
+    @Volatile private var cameraMode = CameraMode.RAW
     private var previousCameraLuma: ByteArray? = null
     private lateinit var cameraPreview: PreviewView
     private lateinit var cameraProcessedImage: ImageView
     private lateinit var cameraTelemetryLabel: TextView
+    private lateinit var cameraStatusOverlay: TextView
     private lateinit var cameraToggleButton: Button
     private var latestMagneticDeviation = 0f
 
@@ -469,7 +470,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             setBackgroundColor(Color.BLACK)
         }
         previewFrame.addView(cameraProcessedImage, FrameLayout.LayoutParams(-1, -1))
-        val cameraOverlay = TextView(this).apply {
+        cameraStatusOverlay = TextView(this).apply {
             text = "CAMERA OFF • PRESS CAM ON"
             textSize = 10f
             setTextColor(Color.rgb(145, 255, 156))
@@ -477,7 +478,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             setPadding(dp(7), dp(5), dp(7), dp(5))
             setBackgroundColor(Color.argb(165, 0, 18, 8))
         }
-        previewFrame.addView(cameraOverlay, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        previewFrame.addView(cameraStatusOverlay, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         cameraTelemetryLabel = TextView(this).apply {
             text = "Δ MAG: -- µT   AUDIO: --   TIME: --:--:--"
             textSize = 9f
@@ -510,7 +511,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         cameraToggleButton = makeButton("CAM ON", Color.rgb(48, 105, 60), Color.WHITE) {
             if (cameraEnabled) {
                 stopCamera()
-                cameraOverlay.text = "CAMERA OFF • PRESS CAM ON"
+                cameraStatusOverlay.text = "CAMERA OFF • PRESS CAM ON"
             } else requestCameraPermissionAndStart()
         }
         cameraActions.addView(cameraToggleButton, equalWeight())
@@ -1213,6 +1214,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 runOnUiThread {
                     cameraEnabled = false
                     cameraToggleButton.text = "CAM ON"
+                    cameraStatusOverlay.text = "CAMERA ERROR • TRY AGAIN"
                     cameraProcessedImage.visibility = View.GONE
                     toast("Camera error: " + (error.message ?: "unavailable"))
                 }
@@ -1231,6 +1233,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             cameraProcessedImage.setImageBitmap(null)
             cameraProcessedImage.visibility = View.GONE
         }
+        if (::cameraStatusOverlay.isInitialized) cameraStatusOverlay.text = "CAMERA OFF • PRESS CAM ON"
         if (::cameraTelemetryLabel.isInitialized) cameraTelemetryLabel.text = "CAMERA OFF • Δ MAG / AUDIO / TIME STANDBY"
     }
 
@@ -1283,6 +1286,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun updateCameraTelemetry() {
+        if (!cameraEnabled) return
         val time = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date())
         cameraTelemetryLabel.text = String.format(Locale.US,
             "Δ MAG: %.2f µT   AUDIO: %02d%%   %s",
