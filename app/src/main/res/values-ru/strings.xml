@@ -187,4 +187,5 @@
     <string name="mic_configured_rate">Частота AudioRecord: %1$d Гц</string>
     <string name="mic_route_query_failed">Ошибка проверки маршрута: %1$s</string>
     <string name="mic_routing_caveat">ВАЖНО: список показывает микрофоны, доступные Android, но не означает, что приложение записывает со всех одновременно. Активный вход выбирает Android/OEM.</string>
+    <string name="not_reported">нет данных</string>
 </resources>
