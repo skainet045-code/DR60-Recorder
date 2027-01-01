@@ -1644,19 +1644,22 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun startRecording() {
+        if (holdEnabled) { toast("HOLD is ON — release HOLD to record"); return }
         if (recording) return
         if (recordThread?.isAlive == true) {
             toast("Предыдущая запись ещё завершается")
             return
         }
-        val target = newRecordingFile()
+        val sessionFolder = folder
+        val selectedMode = mode
+        val target = newRecordingFile(sessionFolder)
         val recorder = createAudioRecord()
         if (recorder == null) {
             toast("Не удалось открыть микрофон")
             return
         }
         val writer = try {
-            ImaAdpcmWaveWriter(target, mode.sampleRate)
+            ImaAdpcmWaveWriter(target, selectedMode.sampleRate)
         } catch (error: Exception) {
             recorder.release()
             toast("Ошибка создания WAV: " + (error.message ?: "unknown"))
@@ -1687,23 +1690,26 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
 
         recordThread = Thread {
-            val selectedMode = mode
+            val actualInputRate = recorder.sampleRate.takeIf { it > 0 } ?: INPUT_SAMPLE_RATE
             val autoCapture = EvpAutoCapture(selectedMode.sampleRate)
             val processor = when (selectedMode) {
-                RecordMode.WIDE -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate, 11200.0)
-                RecordMode.LP -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate, 1700.0)
-                RecordMode.SP -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate, 2500.0)
+                RecordMode.WIDE -> Dr60Dsp(actualInputRate, selectedMode.sampleRate, 11200.0)
+                RecordMode.LP -> Dr60Dsp(actualInputRate, selectedMode.sampleRate, 1700.0)
+                RecordMode.SP -> Dr60Dsp(actualInputRate, selectedMode.sampleRate, 2500.0)
             }
             val wideProcessor = if (selectedMode == RecordMode.WIDE) {
-                WideSpectrumHeterodyne(INPUT_SAMPLE_RATE)
+                WideSpectrumHeterodyne(actualInputRate)
             } else {
                 null
             }
-            val input = ShortArray(1024)
+            val input = ShortArray(2048)
+            var inputSamplesRead = 0L
+            var outputSamplesWritten = 0L
             try {
                 while (recording) {
                     val count = recorder.read(input, 0, input.size, AudioRecord.READ_BLOCKING)
                     if (count > 0 && recording) {
+                        inputSamplesRead += count.toLong()
                         val dspInput = if (wideProcessor != null) {
                             wideProcessor.process(input, count)
                         } else {
@@ -1712,6 +1718,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                         val processed = processor.process(dspInput, count)
                         if (processed.isNotEmpty()) {
                             writer.writeSamples(processed, processed.size)
+                            outputSamplesWritten += processed.size.toLong()
                             if (::evpSpectrumView.isInitialized) {
                                 evpSpectrumView.submit(processed, selectedMode.sampleRate)
                             }
@@ -1726,7 +1733,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                                 val clip = capture.completed
                                 if (clip != null && clip.isNotEmpty()) {
                                     try {
-                                        val eventFile = newRecordingFile()
+                                        val eventFile = newRecordingFile(sessionFolder)
                                         val eventWriter = ImaAdpcmWaveWriter(eventFile, selectedMode.sampleRate)
                                         eventWriter.writeSamples(clip, clip.size)
                                         eventWriter.finish()
@@ -1748,10 +1755,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                         recordedMillis = (SystemClock.elapsedRealtime() - recordingStartedAt)
                             .coerceAtLeast(0L)
                     } else if (count < 0 && recording) {
+                        Log.e("GHOST_HUNTER", "AudioRecord.read failed: $count")
                         break
                     }
                 }
-            } catch (_: Exception) {
+            } catch (error: Exception) {
+                Log.e("GHOST_HUNTER", "Recording worker failed", error)
             } finally {
                 recording = false
                 try {
@@ -1769,9 +1778,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 recorder.release()
                 if (audioRecord === recorder) audioRecord = null
                 adpcmWriter = null
+                val capturedDurationMillis = outputSamplesWritten * 1000L / max(1, selectedMode.sampleRate)
+                Log.i("GHOST_HUNTER", "AUDIO METRICS requestedInput=$INPUT_SAMPLE_RATE actualInput=$actualInputRate outputRate=${selectedMode.sampleRate} inputSamples=$inputSamplesRead outputSamples=$outputSamplesWritten durationMs=$capturedDurationMillis fileBytes=${target.length()}")
                 ui.post {
-                    recordedMillis = (SystemClock.elapsedRealtime() - recordingStartedAt)
-                        .coerceAtLeast(0L)
+                    recordedMillis = capturedDurationMillis
                     selectedFile = target
                     addInvestigationLog("REC SAVED", "Manual recording saved", target)
                     playbackData = null
