@@ -854,6 +854,21 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         root.addView(footer, LinearLayout.LayoutParams(-1, -2))
 
+        // Android edge-to-edge: reserve the system navigation-bar area below
+        // the page switcher so the footer never covers the app or system UI.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, windowInsets ->
+            val navigationBarInset = windowInsets.getInsets(
+                WindowInsetsCompat.Type.navigationBars()
+            ).bottom
+            footer.setPadding(
+                dp(12),
+                dp(3),
+                dp(12),
+                dp(4) + navigationBarInset
+            )
+            windowInsets
+        }
+
         setContentView(root)
         ViewCompat.requestApplyInsets(root)
         showUiPage(currentUiPage)
