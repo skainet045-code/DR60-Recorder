@@ -51,6 +51,7 @@
     <string name="microphone_permission_denied">Microphone permission was not granted.</string>
     <string name="camera_permission_denied">Camera permission was not granted.</string>
     <string name="microphone_unavailable">Could not open the microphone.</string>
+    <string name="magnetometer_unavailable">The magnetometer is not available on this device.</string>
     <string name="file_create_failed">Could not create the recording file: %1$s</string>
     <string name="wav_create_failed">Could not create the WAV file: %1$s</string>
     <string name="recording_start_failed">Could not start recording: %1$s</string>
