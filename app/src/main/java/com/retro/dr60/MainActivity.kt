@@ -58,7 +58,6 @@ class MainActivity : Activity(), SensorEventListener {
     }
 
     private lateinit var lcd: LcdView
-    private lateinit var elapsedLabel: TextView
     private lateinit var selectedLabel: TextView
     private lateinit var filesContainer: LinearLayout
     private lateinit var seekBar: SeekBar
@@ -172,7 +171,6 @@ class MainActivity : Activity(), SensorEventListener {
             lcd.fileNumber = selectedFile?.let { fileNumber(it.name) } ?: 0
             lcd.isRecording = recording
             lcd.isPlaying = playbackThread?.isAlive == true && !playbackPaused
-            elapsedLabel.text = formatTime(elapsed) + "   " + mode.label
             val total = playbackSampleCount
             if (total > 0 && !recording && playbackData != null && !seekBar.isPressed) {
                 seekBar.progress = ((playbackPosition.toFloat() / total) * 1000f)
@@ -226,12 +224,13 @@ class MainActivity : Activity(), SensorEventListener {
         }
         page.addView(column)
         ViewCompat.setOnApplyWindowInsetsListener(page) { _, windowInsets ->
-            val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+            val statusBarInset = windowInsets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+            val navigationBarInset = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
             column.setPadding(
                 dp(16),
-                dp(12) + systemBars.top,
+                dp(12) + statusBarInset,
                 dp(16),
-                dp(22) + systemBars.bottom
+                dp(22) + navigationBarInset
             )
             windowInsets
         }
@@ -267,15 +266,6 @@ class MainActivity : Activity(), SensorEventListener {
             bottomMargin = dp(14)
         }
         column.addView(lcd, lcdParams)
-
-        elapsedLabel = TextView(this).apply {
-            text = "00:00   SP"
-            textSize = 14f
-            setTextColor(Color.rgb(207, 215, 211))
-            typeface = Typeface.MONOSPACE
-            gravity = Gravity.CENTER
-        }
-        column.addView(elapsedLabel, fullWidth(30))
 
         val folderCaption = caption("FOLDER")
         column.addView(folderCaption, fullWidth(24))
@@ -337,13 +327,6 @@ class MainActivity : Activity(), SensorEventListener {
             equalWeight()
         )
         column.addView(recordControls, fullWidth(58))
-
-        column.addView(
-            makeButton("MICROPHONE DIAGNOSTICS", Color.rgb(73, 87, 78), Color.WHITE) {
-                showMicrophoneDiagnostics()
-            },
-            fullWidth(44)
-        )
 
         val navigation = horizontalRow()
         navigation.addView(
@@ -473,6 +456,26 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(0, dp(16), 0, 0)
         }
         column.addView(note, fullWidth(48))
+
+        val serviceDiagnostics = makeButton(
+            "MIC DIAGNOSTICS",
+            Color.rgb(63, 72, 66),
+            Color.rgb(205, 215, 205)
+        ) {
+            showMicrophoneDiagnostics()
+        }.apply {
+            textSize = 10f
+            alpha = 0.82f
+        }
+        val serviceParams = LinearLayout.LayoutParams(
+            dp(170),
+            dp(32)
+        ).apply {
+            topMargin = dp(8)
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        column.addView(serviceDiagnostics, serviceParams)
+
         setContentView(page)
         ViewCompat.requestApplyInsets(page)
     }
@@ -1404,18 +1407,20 @@ class MainActivity : Activity(), SensorEventListener {
         var isRecording = false
         var isPlaying = false
 
-        private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(164, 176, 154) // #A4B09A classic LCD
+        }
         private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = dp(3).toFloat()
             color = Color.rgb(125, 130, 124)
         }
         private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(22, 37, 29)
+            color = Color.rgb(24, 32, 22) // #182016
             typeface = Typeface.create("monospace", Typeface.BOLD)
         }
         private val smallPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(31, 49, 37)
+            color = Color.rgb(24, 32, 22) // #182016
             typeface = Typeface.create("sans-serif", Typeface.BOLD)
             textSize = dp(10).toFloat()
         }
@@ -1423,18 +1428,9 @@ class MainActivity : Activity(), SensorEventListener {
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             val box = RectF(dp(5).toFloat(), dp(5).toFloat(), width - dp(5).toFloat(), height - dp(5).toFloat())
-            backgroundPaint.shader = LinearGradient(
-                0f, 0f, 0f, height.toFloat(),
-                intArrayOf(
-                    Color.rgb(229, 235, 215),
-                    Color.rgb(207, 222, 194),
-                    Color.rgb(232, 237, 220)
-                ),
-                null,
-                Shader.TileMode.CLAMP
-            )
-            canvas.drawRoundRect(box, dp(7).toFloat(), dp(7).toFloat(), backgroundPaint)
+            backgroundPaint.color = Color.rgb(164, 176, 154) // #A4B09A
             backgroundPaint.shader = null
+            canvas.drawRoundRect(box, dp(7).toFloat(), dp(7).toFloat(), backgroundPaint)
             canvas.drawRoundRect(box, dp(7).toFloat(), dp(7).toFloat(), borderPaint)
 
             smallPaint.textSize = dp(10).toFloat()
