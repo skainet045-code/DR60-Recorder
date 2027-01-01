@@ -212,4 +212,7 @@
     <string name="sensor_log_calibration_failed">Calibration failed: no samples</string>
     <string name="sensor_log_baseline_set">Compass baseline set: %.1f µT</string>
     <string name="sensor_log_magnitude_change">Magnitude change %.2f µT</string>
+    <string name="selected_recording_format">SELECTED: %1$s (%2$s)</string>
+    <string name="event_log_prefix">EVENT LOG\n</string>
+    <string name="unknown_error">unknown error</string>
 </resources>
