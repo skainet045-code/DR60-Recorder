@@ -22,11 +22,16 @@ class AudioPipelineRegressionTest {
         val modes = listOf(6000, 4000, 24000)
         modes.forEach { outputRate ->
             val dsp = Dr60Dsp(inputRate = 48000, outputRate = outputRate)
+            val heterodyne = if (outputRate == 24000) WideSpectrumHeterodyne(48000) else null
             val input = ShortArray(1024) { (it % 200 - 100).toShort() }
             var produced = 0
             repeat(ceil(48000.0 * 5.0 / input.size).toInt()) { block ->
                 val remaining = 48000 * 5 - block * input.size
-                if (remaining > 0) produced += dsp.process(input, minOf(input.size, remaining)).size
+                if (remaining > 0) {
+                    val count = minOf(input.size, remaining)
+                    val captureBlock = heterodyne?.process(input, count) ?: input
+                    produced += dsp.process(captureBlock, count).size
+                }
             }
             assertEquals("output rate $outputRate", outputRate * 5, produced)
         }
