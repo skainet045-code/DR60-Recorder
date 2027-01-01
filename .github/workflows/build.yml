@@ -6,6 +6,7 @@ on:
       - main
       - master
       - 'audit/**'
+      - 'feature/**'
   workflow_dispatch:
 
 permissions:
