@@ -16,6 +16,8 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.CameraSelector
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.result.ActivityResultLauncher
 import android.widget.ImageView
 import android.widget.FrameLayout
 import android.util.Size
@@ -103,6 +105,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var imageCapture: ImageCapture? = null
     @Volatile private var cameraEnabled = false
     private var pendingCameraPermission = false
+    private lateinit var audioPermissionLauncher: ActivityResultLauncher<String>
+    private lateinit var cameraPermissionLauncher: ActivityResultLauncher<String>
     @Volatile private var cameraMode = CameraMode.RAW
     private var previousCameraLuma: ByteArray? = null
     private lateinit var cameraPreview: PreviewView
@@ -221,6 +225,24 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        audioPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted && pendingPermissionStart) {
+                pendingPermissionStart = false
+                startRecording()
+            } else {
+                pendingPermissionStart = false
+                toast("Разрешение на микрофон не предоставлено")
+            }
+        }
+        cameraPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted && pendingCameraPermission) {
+                pendingCameraPermission = false
+                startCamera()
+            } else {
+                pendingCameraPermission = false
+                toast("Разрешение CAMERA не предоставлено")
+            }
+        }
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
         magneticSensor = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
         accelerometerSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -1058,37 +1080,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             startRecording()
         } else {
             pendingPermissionStart = true
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO)
-        }
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_CAMERA) {
-            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
-            if (granted && pendingCameraPermission) {
-                pendingCameraPermission = false
-                startCamera()
-            } else {
-                pendingCameraPermission = false
-                toast("Разрешение CAMERA не предоставлено")
-            }
-            return
-        }
-        if (requestCode == REQUEST_AUDIO) {
-            val granted = grantResults.isNotEmpty() &&
-                grantResults[0] == PackageManager.PERMISSION_GRANTED
-            if (granted && pendingPermissionStart) {
-                pendingPermissionStart = false
-                startRecording()
-            } else {
-                pendingPermissionStart = false
-                toast("Разрешение на микрофон не предоставлено")
-            }
+            audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
@@ -1181,7 +1173,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
         else {
             pendingCameraPermission = true
-            requestPermissions(arrayOf(Manifest.permission.CAMERA), REQUEST_CAMERA)
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
@@ -1687,8 +1679,6 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     companion object {
-        private const val REQUEST_AUDIO = 501
-        private const val REQUEST_CAMERA = 502
         private const val INPUT_SAMPLE_RATE = 48000
     }
 
