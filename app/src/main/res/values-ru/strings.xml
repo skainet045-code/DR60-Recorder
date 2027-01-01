@@ -111,4 +111,5 @@ IMA ADPCM 4 бита • Внутренняя память</string>
     <string name="log_scan_failed">Ошибка запуска: магнитометр недоступен</string>
     <string name="log_magnitude_change">Изменение магнитного поля: %.2f мкТл</string>
 
+    <string name="scan_waiting_event">СОБЫТИЕ: ожидание запуска сканирования</string>
 </resources>
