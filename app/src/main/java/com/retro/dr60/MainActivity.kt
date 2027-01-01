@@ -372,7 +372,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(lcd, lcdParams)
 
-        val folderCaption = caption("FOLDER")
+        val folderCaption = caption(getString(R.string.folder))
         column.addView(folderCaption, fullWidth(24))
         val folders = horizontalRow()
         listOf("A", "B", "C", "D").forEach { name ->
@@ -423,24 +423,24 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         val recordControls = horizontalRow()
         recordControls.addView(
-            makeButton("REC", Color.rgb(154, 47, 43), Color.WHITE) {
+            makeButton(getString(R.string.rec), Color.rgb(154, 47, 43), Color.WHITE) {
             if (holdEnabled) toast(getString(R.string.hold_unlock_controls)) else requestRecordPermissionAndStart()
         },
             equalWeight()
         )
         recordControls.addView(
-            makeButton("STOP", Color.rgb(65, 68, 70), Color.WHITE) {
+            makeButton(getString(R.string.stop), Color.rgb(65, 68, 70), Color.WHITE) {
                 if (holdEnabled) toast(getString(R.string.hold_unlock_controls)) else stopAll()
             },
             equalWeight()
         )
         recordControls.addView(
-            makeButton("PLAY / PAUSE", Color.rgb(82, 105, 84), Color.WHITE) { togglePlayback() },
+            makeButton(getString(R.string.play_pause), Color.rgb(82, 105, 84), Color.WHITE) { togglePlayback() },
             equalWeight()
         )
         column.addView(recordControls, fullWidth(58))
 
-        evpFilterButton = makeButton("EVP FILTER: NORMAL", Color.rgb(65, 91, 73), Color.WHITE) {
+        evpFilterButton = makeButton(getString(R.string.evp_filter_normal), Color.rgb(65, 91, 73), Color.WHITE) {
             if (playbackThread?.isAlive == true) {
                 toast(getString(R.string.stop_playback_before_filter_change))
             } else {
@@ -458,7 +458,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             }
         }
         column.addView(evpFilterButton, fullWidth(48))
-        autoCaptureButton = makeButton("EVP AUTO CAPTURE: OFF", Color.rgb(65, 82, 70), Color.WHITE) {
+        autoCaptureButton = makeButton(getString(R.string.evp_auto_capture_off), Color.rgb(65, 82, 70), Color.WHITE) {
             autoCaptureEnabled = !autoCaptureEnabled
             autoCaptureButton.text = "EVP AUTO CAPTURE: " + if (autoCaptureEnabled) "ON" else "OFF"
             autoCaptureStatus.text = if (autoCaptureEnabled) "AUTO CAPTURE ARMED • waiting for sudden audio changes" else "AUTO CAPTURE DISABLED"
@@ -482,7 +482,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(audioNote, fullWidth(42))
 
-        column.addView(caption("EVP SPECTRUM • LIVE AUDIO ANALYSIS"), fullWidth(28))
+        column.addView(caption(getString(R.string.evp_spectrum)), fullWidth(28))
         evpSpectrumView = EvpSpectrumView(this)
         column.addView(evpSpectrumView, fullWidth(142))
         val spectrumNote = TextView(this).apply {
@@ -496,15 +496,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         val navigation = horizontalRow()
         navigation.addView(
-            makeButton("PREV", Color.rgb(111, 115, 117), Color.WHITE) { moveSelection(-1) },
+            makeButton(getString(R.string.previous), Color.rgb(111, 115, 117), Color.WHITE) { moveSelection(-1) },
             equalWeight()
         )
         navigation.addView(
-            makeButton("NEXT", Color.rgb(111, 115, 117), Color.WHITE) { moveSelection(1) },
+            makeButton(getString(R.string.next), Color.rgb(111, 115, 117), Color.WHITE) { moveSelection(1) },
             equalWeight()
         )
         navigation.addView(
-            makeButton("ERASE", Color.rgb(119, 73, 61), Color.WHITE) {
+            makeButton(getString(R.string.delete), Color.rgb(119, 73, 61), Color.WHITE) {
                 if (holdEnabled) toast(getString(R.string.hold_unlock_controls)) else confirmErase()
             },
             equalWeight()
@@ -540,22 +540,22 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(magneticBaselineLabel, fullWidth(27))
         magneticGraph = MagneticGraphView(this)
         column.addView(magneticGraph, fullWidth(118))
-        column.addView(caption("COMPASS RADAR • MAGNETIC FIELD CHANGE"), fullWidth(28))
+        column.addView(caption(getString(R.string.compass_radar)), fullWidth(28))
         radarView = MagneticRadarView(this)
         column.addView(radarView, fullWidth(270))
         radarDirectionLabel = sensorValueText("DIRECTION: WAITING FOR CALIBRATION")
         column.addView(radarDirectionLabel, fullWidth(30))
         val sensorControls = horizontalRow()
         sensorControls.addView(
-            makeButton("START SCAN", Color.rgb(72, 105, 79), Color.WHITE) { startSensorScan() },
+            makeButton(getString(R.string.start_scan), Color.rgb(72, 105, 79), Color.WHITE) { startSensorScan() },
             equalWeight()
         )
         sensorControls.addView(
-            makeButton("CALIBRATE 20s", Color.rgb(105, 91, 57), Color.WHITE) { beginMagneticCalibration() },
+            makeButton(getString(R.string.calibrate_20s), Color.rgb(105, 91, 57), Color.WHITE) { beginMagneticCalibration() },
             equalWeight()
         )
         sensorControls.addView(
-            makeButton("STOP", Color.rgb(65, 68, 70), Color.WHITE) { stopSensorScan() },
+            makeButton(getString(R.string.stop), Color.rgb(65, 68, 70), Color.WHITE) { stopSensorScan() },
             equalWeight()
         )
         column.addView(sensorControls, fullWidth(52))
@@ -578,7 +578,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(sensorNote, fullWidth(68))
 
 
-        column.addView(caption("OPTICAL & IR SENSOR • REAL CAMERA FEED"), fullWidth(30))
+        column.addView(caption(getString(R.string.camera_panel)), fullWidth(30))
         val cameraPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -639,14 +639,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         cameraPanel.addView(cameraModesRow, fullWidth(44))
         val cameraActions = horizontalRow()
-        cameraToggleButton = makeButton("CAM ON", Color.rgb(48, 105, 60), Color.WHITE) {
+        cameraToggleButton = makeButton(getString(R.string.camera_on), Color.rgb(48, 105, 60), Color.WHITE) {
             if (cameraEnabled) {
                 stopCamera()
                 cameraStatusOverlay.text = "CAMERA OFF • PRESS CAM ON"
             } else requestCameraPermissionAndStart()
         }
         cameraActions.addView(cameraToggleButton, equalWeight())
-        cameraActions.addView(makeButton("SNAPSHOT", Color.rgb(94, 91, 52), Color.WHITE) {
+        cameraActions.addView(makeButton(getString(R.string.snapshot), Color.rgb(94, 91, 52), Color.WHITE) {
             captureCameraSnapshot()
         }, equalWeight())
         cameraPanel.addView(cameraActions, fullWidth(48))
@@ -661,7 +661,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(cameraPanel, fullWidth(0))
 
         val playbackHeader = horizontalRow()
-        playbackHeader.addView(caption("PLAYBACK POSITION"), LinearLayout.LayoutParams(0, dp(38), 1f))
+        playbackHeader.addView(caption(getString(R.string.playback_position)), LinearLayout.LayoutParams(0, dp(38), 1f))
         playbackTimeLabel = TextView(this).apply {
             text = "00:00 / --:--"
             textSize = 10f
@@ -670,7 +670,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             gravity = Gravity.CENTER
         }
         playbackHeader.addView(playbackTimeLabel, LinearLayout.LayoutParams(dp(112), dp(38)))
-        playbackToggleButton = makeButton("PLAY", Color.rgb(72, 105, 79), Color.WHITE) {
+        playbackToggleButton = makeButton(getString(R.string.play), Color.rgb(72, 105, 79), Color.WHITE) {
             togglePlayback()
         }.apply { textSize = 10f }
         playbackHeader.addView(playbackToggleButton, LinearLayout.LayoutParams(dp(78), dp(38)))
@@ -705,14 +705,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(selectedLabel, fullWidth(34))
 
-        val listTitle = caption("RECORDINGS")
+        val listTitle = caption(getString(R.string.recordings))
         column.addView(listTitle, fullWidth(28))
         filesContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
         column.addView(filesContainer, fullWidth(0))
 
-        column.addView(caption("INVESTIGATION LOG • LAST 12 EVENTS"), fullWidth(30))
+        column.addView(caption(getString(R.string.investigation_log)), fullWidth(30))
         investigationLogContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(4), dp(4), dp(4), dp(8))
@@ -1180,7 +1180,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         investigationLogContainer.removeAllViews()
         if (investigationLogEntries.isEmpty()) {
             investigationLogContainer.addView(TextView(this).apply {
-                text = "NO EVENTS RECORDED YET"
+                text = getString(R.string.no_events_yet)
                 textSize = 10f
                 setTextColor(Color.rgb(130, 155, 135))
                 typeface = Typeface.MONOSPACE
@@ -1444,7 +1444,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (cameraEnabled) return
         cameraEnabled = true
         cameraPreview.visibility = View.VISIBLE
-        cameraToggleButton.text = "CAM OFF"
+        cameraToggleButton.text = getString(R.string.camera_off)
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             try {
@@ -1874,7 +1874,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun togglePlayback() {
         if (recording) {
-            toast("Сначала остановите запись")
+            toast(getString(R.string.stop_recording_first))
             return
         }
         val activeThread = playbackThread
