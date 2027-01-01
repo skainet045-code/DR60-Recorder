@@ -191,4 +191,25 @@
     <string name="mode_sp_description">SP recording: 6000 Hz output WAV.</string>
     <string name="mode_lp_description">LP recording: 4000 Hz output WAV.</string>
     <string name="mode_wide_description">WIDE recording: 24000 Hz WAV from 48000 Hz capture.</string>
+    <string name="recording_finalize_failed">The WAV file could not be finalized; the incomplete file was removed.</string>
+    <string name="event_type_snapshot">SNAPSHOT</string>
+    <string name="event_snapshot_saved">Camera snapshot saved: %1$s</string>
+    <string name="event_type_record_start">REC START</string>
+    <string name="event_record_started">Manual recording started</string>
+    <string name="event_type_evp_detected">EVP DETECTED</string>
+    <string name="event_evp_detected">Audio level trigger; buffering clip</string>
+    <string name="event_type_evp_auto">EVP AUTO</string>
+    <string name="event_evp_saved">Automatic audio event saved</string>
+    <string name="event_type_record_saved">REC SAVED</string>
+    <string name="event_record_saved">Manual recording saved</string>
+    <string name="event_type_record_error">REC ERROR</string>
+    <string name="event_record_error">WAV finalization failed</string>
+    <string name="sensor_log_no_samples">Warning: no fresh magnetometer samples</string>
+    <string name="sensor_log_data_restored">Live magnetometer data restored</string>
+    <string name="sensor_log_scan_started">Scan started</string>
+    <string name="sensor_log_scan_failed">Scan failed: no magnetometer</string>
+    <string name="sensor_log_calibration_started">20-second calibration started</string>
+    <string name="sensor_log_calibration_failed">Calibration failed: no samples</string>
+    <string name="sensor_log_baseline_set">Compass baseline set: %.1f µT</string>
+    <string name="sensor_log_magnitude_change">Magnitude change %.2f µT</string>
 </resources>
