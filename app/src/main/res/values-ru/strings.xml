@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="permission_microphone_denied">Доступ к микрофону не предоставлен.</string>
+    <string name="permission_camera_denied">Доступ к камере не предоставлен.</string>
+    <string name="mode_change_blocked">Остановите запись перед сменой режима.</string>
+    <string name="stop_playback_before_filter">Остановите воспроизведение перед сменой фильтра.</string>
+    <string name="filter_normal_description">NORMAL: исходное звучание без фильтра.</string>
+    <string name="filter_voice_description">VOICE: речевой диапазон с мягкой нормализацией.</string>
+    <string name="filter_detail_description">DETAIL: усилены средние и высокие частоты.</string>
+    <string name="auto_capture_enabled">Автозахват EVP включён.</string>
+    <string name="auto_capture_disabled">Автозахват EVP выключен.</string>
+    <string name="folder_empty">Папка %1$s пуста.</string>
+    <string name="recording_selected">Выбрана запись: %1$s</string>
+    <string name="recording_file_missing">Аудиофайл не найден: %1$s</string>
+    <string name="no_recording_selected">Запись не выбрана.</string>
+    <string name="stop_recording_first">Сначала остановите запись.</string>
+    <string name="no_recordings_in_folder">В этой папке нет записей.</string>
+    <string name="delete_recording_title">Удалить запись?</string>
+    <string name="delete_recording_message">Файл %1$s будет удалён без возможности восстановления.</string>
+    <string name="cancel">ОТМЕНА</string>
+    <string name="delete">УДАЛИТЬ</string>
+    <string name="recording_deleted">Запись удалена.</string>
+    <string name="recording_delete_failed">Не удалось удалить запись.</string>
+    <string name="recording_already_active">Запись уже идёт.</string>
+    <string name="previous_recording_finishing">Предыдущая запись ещё сохраняется.</string>
+    <string name="microphone_open_failed">Не удалось открыть микрофон.</string>
+    <string name="wav_create_failed">Не удалось создать WAV-файл: %1$s</string>
+    <string name="recording_start_failed">Не удалось начать запись: %1$s</string>
+    <string name="recording_saved_selected">Запись сохранена и выбрана: %1$s</string>
+    <string name="recording_started">Запись началась (%1$s).</string>
+    <string name="playback_stopping">Остановка воспроизведения…</string>
+    <string name="select_recording">Выберите запись.</string>
+    <string name="playback_failed">Ошибка воспроизведения: %1$s</string>
+    <string name="operation_failed">Не удалось выполнить действие: %1$s</string>
+</resources>
