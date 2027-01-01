@@ -96,6 +96,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var playbackEnhancement = PlaybackEnhancement.NORMAL
     private lateinit var evpFilterButton: Button
     private lateinit var evpSpectrumView: EvpSpectrumView
+    @Volatile private var autoCaptureEnabled = false
+    private lateinit var autoCaptureButton: Button
+    private lateinit var autoCaptureStatus: TextView
     private var folder = "A"
     private var selectedFile: File? = null
 
@@ -414,6 +417,21 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             }
         }
         column.addView(evpFilterButton, fullWidth(48))
+        autoCaptureButton = makeButton("EVP AUTO CAPTURE: OFF", Color.rgb(65, 82, 70), Color.WHITE) {
+            autoCaptureEnabled = !autoCaptureEnabled
+            autoCaptureButton.text = "EVP AUTO CAPTURE: " + if (autoCaptureEnabled) "ON" else "OFF"
+            autoCaptureStatus.text = if (autoCaptureEnabled) "AUTO CAPTURE ARMED • waiting for sudden audio changes" else "AUTO CAPTURE DISABLED"
+            toast(if (autoCaptureEnabled) "EVP Auto Capture включён" else "EVP Auto Capture выключен")
+        }
+        column.addView(autoCaptureButton, fullWidth(46))
+        autoCaptureStatus = TextView(this).apply {
+            text = "AUTO CAPTURE DISABLED"
+            textSize = 9f
+            setTextColor(Color.rgb(155, 164, 158))
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+        }
+        column.addView(autoCaptureStatus, fullWidth(25))
         val audioNote = TextView(this).apply {
             text = "EVP FILTER affects playback only. Original recordings stay unchanged. Use headphones and compare NORMAL / VOICE / DETAIL; filtering can reveal details but cannot prove a sound is a voice."
             textSize = 9f
@@ -674,6 +692,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val wasRecording = recording
         if (!wasRecording) {
             val selectedMode = mode
+            val autoCapture = EvpAutoCapture(selectedMode.sampleRate)
             buildInterface()
             mode = selectedMode
             lcd.modeLabel = selectedMode.label
@@ -1512,6 +1531,32 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                             writer.writeSamples(processed, processed.size)
                             if (::evpSpectrumView.isInitialized) {
                                 evpSpectrumView.submit(processed, selectedMode.sampleRate)
+                            }
+                            if (autoCaptureEnabled) {
+                                val capture = autoCapture.process(processed, processed.size)
+                                if (capture.started) {
+                                    ui.post {
+                                        if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = "EVENT DETECTED • buffering audio"
+                                    }
+                                }
+                                val clip = capture.completed
+                                if (clip != null && clip.isNotEmpty()) {
+                                    try {
+                                        val eventFile = newRecordingFile()
+                                        val eventWriter = ImaAdpcmWaveWriter(eventFile, selectedMode.sampleRate)
+                                        eventWriter.writeSamples(clip, clip.size)
+                                        eventWriter.finish()
+                                        ui.post {
+                                            if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = "EVENT SAVED • " + eventFile.name
+                                            refreshFiles()
+                                            toast("EVP event saved: " + eventFile.name)
+                                        }
+                                    } catch (_: Exception) {
+                                        ui.post {
+                                            if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = "EVENT SAVE ERROR"
+                                        }
+                                    }
+                                }
                             }
                         }
                         inputLevel = processor.lastLevel
@@ -2591,5 +2636,69 @@ private class MagneticGraphView(context: android.content.Context) : View(context
         }
         canvas.drawPath(path, linePaint)
         canvas.drawText(String.format(Locale.US, "MAX %.1f", peak / 1.15f), right - 65f, top - 1f + textPaint.textSize, textPaint)
+    }
+}
+
+private data class AutoCaptureResult(val started: Boolean, val completed: ShortArray?)
+
+private class EvpAutoCapture(private val sampleRate: Int) {
+    private val preBuffer = ShortArray((sampleRate * 1.5f).toInt())
+    private var preWrite = 0
+    private var preCount = 0
+    private var baselineRms = 0.006f
+    private val clipBuffer = ShortArray(sampleRate * 4)
+    private var clipCount = 0
+    private var postRemaining = 0
+    private var cooldownRemaining = 0
+
+    @Synchronized
+    fun process(samples: ShortArray, count: Int): AutoCaptureResult {
+        if (count <= 0) return AutoCaptureResult(false, null)
+        var sum = 0.0
+        for (i in 0 until count) {
+            val value = samples[i].toInt()
+            sum += value.toDouble() * value
+        }
+        val rms = (kotlin.math.sqrt(sum / count) / 32768.0).toFloat()
+        var started = false
+
+        if (postRemaining <= 0 && cooldownRemaining <= 0 &&
+            rms > max(0.025f, baselineRms * 2.8f) && rms > 0.018f
+        ) {
+            clipCount = 0
+            for (i in 0 until preCount) {
+                val index = (preWrite - preCount + i + preBuffer.size) % preBuffer.size
+                if (clipCount < clipBuffer.size) clipBuffer[clipCount++] = preBuffer[index]
+            }
+            postRemaining = sampleRate * 2
+            started = true
+        }
+
+        if (postRemaining > 0) {
+            val copy = min(count, min(postRemaining, clipBuffer.size - clipCount))
+            if (copy > 0) {
+                System.arraycopy(samples, 0, clipBuffer, clipCount, copy)
+                clipCount += copy
+                postRemaining -= copy
+            }
+            if (postRemaining <= 0 || clipCount >= clipBuffer.size) {
+                val result = clipBuffer.copyOf(clipCount)
+                postRemaining = 0
+                cooldownRemaining = sampleRate * 2
+                return AutoCaptureResult(started, result)
+            }
+        } else {
+            baselineRms = (baselineRms * 0.985f + rms * 0.015f).coerceIn(0.002f, 0.25f)
+        }
+
+        if (postRemaining <= 0) {
+            for (i in 0 until count) {
+                preBuffer[preWrite] = samples[i]
+                preWrite = (preWrite + 1) % preBuffer.size
+                if (preCount < preBuffer.size) preCount++
+            }
+        }
+        if (cooldownRemaining > 0) cooldownRemaining = (cooldownRemaining - count).coerceAtLeast(0)
+        return AutoCaptureResult(started, null)
     }
 }
