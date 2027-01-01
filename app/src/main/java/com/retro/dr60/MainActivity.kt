@@ -2102,7 +2102,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             smallPaint.textSize = dp(10).toFloat()
             canvas.drawText(if (isRecording) "REC  ●" else if (isPlaying) "PLAY  ▶" else "STOP", dp(18).toFloat(), dp(25).toFloat(), smallPaint)
             canvas.drawText(if (holdEnabled) "HOLD ON" else "HOLD OFF", width * 0.34f, dp(25).toFloat(), smallPaint)
-            canvas.drawText(if (batteryPercent in 0..100) "BAT $batteryPercent%" else "BAT --", width - dp(76).toFloat(), dp(25).toFloat(), smallPaint)
+            val batteryText = resources.getString(R.string.battery_label) + " " + if (batteryPercent in 0..100) "$batteryPercent%" else "--"
+            canvas.drawText(batteryText, width - dp(76).toFloat(), dp(25).toFloat(), smallPaint)
 
             textPaint.textSize = dp(47).toFloat()
             val seconds = elapsedMillis / 1000L
