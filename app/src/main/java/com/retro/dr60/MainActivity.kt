@@ -1147,6 +1147,402 @@ class MainActivity : Activity(), SensorEventListener, LifecycleOwner {
             .show()
     }
 
+    private fun setOpticalMode(mode: OpticalMode) {
+        opticalMode = mode
+        previousOpticalLuma = null
+        lastOpticalFrameProcessedAt = 0L
+        latestOpticalBitmap = null
+
+        if (::opticalProcessedImage.isInitialized) {
+            opticalProcessedImage.setImageDrawable(null)
+            opticalProcessedImage.visibility = if (mode == OpticalMode.RAW) View.GONE else View.VISIBLE
+        }
+        if (::opticalRawButton.isInitialized) {
+            styleOpticalModeButton(opticalRawButton, mode == OpticalMode.RAW)
+            styleOpticalModeButton(opticalIrButton, mode == OpticalMode.IR_BOOST)
+            styleOpticalModeButton(opticalMotionButton, mode == OpticalMode.MOTION_DIFF)
+        }
+        if (::opticalStatusLabel.isInitialized && opticalCameraEnabled) {
+            opticalStatusLabel.text = "CAMERA LIVE • ${mode.label}"
+        }
+    }
+
+    private fun styleOpticalModeButton(button: Button, selected: Boolean) {
+        button.setBackgroundColor(
+            if (selected) Color.rgb(72, 111, 78) else Color.rgb(58, 68, 60)
+        )
+        button.setTextColor(if (selected) Color.WHITE else Color.rgb(204, 216, 204))
+    }
+
+    private fun toggleOpticalCamera() {
+        if (opticalCameraEnabled) {
+            stopOpticalCamera()
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            startOpticalCamera()
+        } else {
+            opticalPermissionPending = true
+            opticalStatusLabel.text = "CAMERA PERMISSION REQUIRED"
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), REQUEST_CAMERA)
+        }
+    }
+
+    private fun startOpticalCamera() {
+        if (opticalCameraEnabled) return
+        opticalCameraEnabled = true
+        opticalPermissionPending = false
+        opticalStartToken++
+        val startToken = opticalStartToken
+        opticalCameraButton.text = "CAM OFF"
+        opticalStatusLabel.text = "INITIALIZING CAMERA..."
+        previousOpticalLuma = null
+        lastOpticalFrameProcessedAt = 0L
+        ui.removeCallbacks(opticalTelemetryTicker)
+        ui.post(opticalTelemetryTicker)
+
+        try {
+            val providerFuture = ProcessCameraProvider.getInstance(this)
+            providerFuture.addListener({
+                if (!opticalCameraEnabled || startToken != opticalStartToken || isFinishing) {
+                    return@addListener
+                }
+                try {
+                    val provider = providerFuture.get()
+                    cameraProvider = provider
+                    if (opticalActivityResumed) {
+                        bindOpticalCameraUseCases(provider)
+                    } else {
+                        opticalNeedsRebind = true
+                    }
+                } catch (error: Exception) {
+                    Log.e("GHOST_HUNTER", "CameraX initialization failed", error)
+                    opticalCameraEnabled = false
+                    opticalNeedsRebind = false
+                    cameraProvider = null
+                    ui.removeCallbacks(opticalTelemetryTicker)
+                    opticalCameraButton.text = "CAM ON"
+                    opticalStatusLabel.text = "CAMERA ERROR • VIEWFINDER OFF"
+                    toast("Не удалось запустить камеру: ${error.message ?: "unknown"}")
+                }
+            }, ContextCompat.getMainExecutor(this))
+        } catch (error: Exception) {
+            opticalCameraEnabled = false
+            opticalCameraButton.text = "CAM ON"
+            opticalStatusLabel.text = "CAMERA ERROR • VIEWFINDER OFF"
+            ui.removeCallbacks(opticalTelemetryTicker)
+            toast("Ошибка камеры: ${error.message ?: "unknown"}")
+        }
+    }
+
+    private fun bindOpticalCameraUseCases(provider: ProcessCameraProvider) {
+        if (!opticalCameraEnabled || !opticalActivityResumed || isFinishing) {
+            opticalNeedsRebind = opticalCameraEnabled
+            return
+        }
+        try {
+            releaseOpticalUseCases()
+            val targetRotation = opticalPreviewView.display?.rotation ?: Surface.ROTATION_0
+
+            val preview = Preview.Builder()
+                .setTargetRotation(targetRotation)
+                .build()
+            preview.setSurfaceProvider(opticalPreviewView.surfaceProvider)
+
+            val analysis = ImageAnalysis.Builder()
+                .setTargetResolution(Size(640, 480))
+                .setTargetRotation(targetRotation)
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .build()
+
+            analysis.setAnalyzer(cameraExecutor) { imageProxy ->
+                try {
+                    processOpticalFrame(imageProxy)
+                } catch (error: Exception) {
+                    Log.e("GHOST_HUNTER", "Optical frame processing failed", error)
+                    runOnUiThread {
+                        if (opticalCameraEnabled && ::opticalStatusLabel.isInitialized) {
+                            opticalStatusLabel.text = "IMAGE ANALYSIS ERROR"
+                        }
+                    }
+                } finally {
+                    imageProxy.close()
+                }
+            }
+
+            provider.bindToLifecycle(
+                this,
+                CameraSelector.DEFAULT_BACK_CAMERA,
+                preview,
+                analysis
+            )
+            cameraProvider = provider
+            imageAnalysis = analysis
+            opticalNeedsRebind = false
+            opticalStatusLabel.text = "CAMERA LIVE • ${opticalMode.label}"
+            ui.removeCallbacks(opticalTelemetryTicker)
+            ui.post(opticalTelemetryTicker)
+        } catch (error: Exception) {
+            Log.e("GHOST_HUNTER", "CameraX binding failed", error)
+            try {
+                provider.unbindAll()
+            } catch (_: Exception) {
+            }
+            imageAnalysis = null
+            opticalNeedsRebind = false
+            opticalCameraEnabled = false
+            cameraProvider = null
+            ui.removeCallbacks(opticalTelemetryTicker)
+            opticalCameraButton.text = "CAM ON"
+            opticalStatusLabel.text = "CAMERA UNAVAILABLE"
+            toast("Камера недоступна: ${error.message ?: "unknown"}")
+        }
+    }
+
+    private fun releaseOpticalUseCases() {
+        try {
+            imageAnalysis?.clearAnalyzer()
+            cameraProvider?.unbindAll()
+        } catch (error: Exception) {
+            Log.w("GHOST_HUNTER", "CameraX release warning", error)
+        }
+        imageAnalysis = null
+    }
+
+    private fun stopOpticalCamera(updateUi: Boolean = true) {
+        opticalPermissionPending = false
+        opticalCameraEnabled = false
+        opticalNeedsRebind = false
+        opticalStartToken++
+        ui.removeCallbacks(opticalTelemetryTicker)
+        releaseOpticalUseCases()
+        cameraProvider = null
+        latestOpticalBitmap = null
+        previousOpticalLuma = null
+        lastOpticalFrameProcessedAt = 0L
+
+        if (::opticalProcessedImage.isInitialized) opticalProcessedImage.setImageDrawable(null)
+        if (updateUi) {
+            if (::opticalCameraButton.isInitialized) opticalCameraButton.text = "CAM ON"
+            if (::opticalStatusLabel.isInitialized) opticalStatusLabel.text = "CAMERA OFF • PRESS CAM ON"
+            if (::opticalTelemetryOverlay.isInitialized) {
+                opticalTelemetryOverlay.text = "TIME --:--:--\nΔ -- µT  •  MIC IDLE"
+            }
+        }
+    }
+
+    private fun processOpticalFrame(imageProxy: ImageProxy) {
+        if (!opticalCameraEnabled) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastOpticalFrameProcessedAt < 66L) return
+        lastOpticalFrameProcessedAt = now
+
+        val width = imageProxy.width
+        val height = imageProxy.height
+        if (width <= 0 || height <= 0) return
+
+        val plane = imageProxy.planes.firstOrNull() ?: return
+        val buffer = plane.buffer.duplicate()
+        val basePosition = buffer.position()
+        val rowStride = plane.rowStride
+        val pixelStride = plane.pixelStride
+        val pixelCount = width * height
+        val outputPixels = IntArray(pixelCount)
+        val currentLuma = IntArray(pixelCount)
+        val modeForFrame = opticalMode
+        val previousFrame = previousOpticalLuma?.takeIf { it.size == pixelCount }
+
+        var index = 0
+        for (y in 0 until height) {
+            val rowOffset = basePosition + y * rowStride
+            for (x in 0 until width) {
+                val offset = rowOffset + x * pixelStride
+                if (offset + 2 >= buffer.limit()) {
+                    outputPixels[index] = Color.BLACK
+                    currentLuma[index] = 0
+                    index++
+                    continue
+                }
+                val red = buffer.get(offset).toInt() and 0xff
+                val green = buffer.get(offset + 1).toInt() and 0xff
+                val blue = buffer.get(offset + 2).toInt() and 0xff
+                val alpha = if (pixelStride >= 4 && offset + 3 < buffer.limit()) {
+                    buffer.get(offset + 3).toInt() and 0xff
+                } else 255
+                val luma = (red * 299 + green * 587 + blue * 114) / 1000
+                currentLuma[index] = luma
+
+                outputPixels[index] = when (modeForFrame) {
+                    OpticalMode.RAW -> Color.argb(alpha, red, green, blue)
+                    OpticalMode.IR_BOOST -> {
+                        val lifted = OpticalPixelProcessor.boostLuma(luma)
+                        Color.rgb(
+                            (lifted * 0.34f).toInt(),
+                            lifted,
+                            (lifted * 0.48f).toInt()
+                        )
+                    }
+                    OpticalMode.MOTION_DIFF -> {
+                        val intensity = OpticalPixelProcessor.motionIntensity(
+                            luma,
+                            previousFrame?.get(index),
+                            threshold = 14
+                        )
+                        Color.rgb(intensity, (intensity * 0.16f).toInt(), 0)
+                    }
+                }
+                index++
+            }
+        }
+        previousOpticalLuma = currentLuma
+
+        val rawBitmap = Bitmap.createBitmap(outputPixels, width, height, Bitmap.Config.ARGB_8888)
+        val rotationDegrees = imageProxy.imageInfo.rotationDegrees
+        val displayBitmap = if (rotationDegrees % 360 != 0) {
+            val matrix = Matrix().apply { postRotate(rotationDegrees.toFloat()) }
+            Bitmap.createBitmap(
+                rawBitmap,
+                0,
+                0,
+                rawBitmap.width,
+                rawBitmap.height,
+                matrix,
+                true
+            ).also { rotated ->
+                if (rotated !== rawBitmap) rawBitmap.recycle()
+            }
+        } else {
+            rawBitmap
+        }
+
+        latestOpticalBitmap = displayBitmap
+        if (modeForFrame != OpticalMode.RAW) {
+            runOnUiThread {
+                if (opticalCameraEnabled && opticalMode == modeForFrame &&
+                    ::opticalProcessedImage.isInitialized
+                ) {
+                    opticalProcessedImage.setImageBitmap(displayBitmap)
+                }
+            }
+        }
+    }
+
+    private fun buildOpticalTelemetryText(): String {
+        val time = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        val field = if (baselineReady && !magneticDataStale) {
+            String.format(Locale.US, "Δ %.2f µT", currentMagneticDelta)
+        } else {
+            "Δ -- µT"
+        }
+        val mic = if (recording) {
+            String.format(Locale.US, "MIC %.0f%%", (inputLevel * 100f).coerceIn(0f, 100f))
+        } else {
+            "MIC IDLE"
+        }
+        return "$time  •  ${opticalMode.label}\n$field  •  $mic"
+    }
+
+    private fun saveOpticalSnapshot() {
+        val source = latestOpticalBitmap
+        if (source == null) {
+            toast(if (opticalCameraEnabled) "Ожидаю первый кадр камеры" else "Сначала включите CAM ON")
+            return
+        }
+
+        val snapshot = try {
+            source.copy(Bitmap.Config.ARGB_8888, true)
+        } catch (error: Exception) {
+            null
+        }
+        if (snapshot == null) {
+            toast("Не удалось подготовить снимок")
+            return
+        }
+
+        try {
+            val canvas = Canvas(snapshot)
+            val bannerHeight = max(62f, snapshot.height * 0.16f)
+            val bannerTop = snapshot.height - bannerHeight
+            val bannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(218, 0, 9, 3)
+                style = Paint.Style.FILL
+            }
+            canvas.drawRect(0f, bannerTop, snapshot.width.toFloat(), snapshot.height.toFloat(), bannerPaint)
+
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.rgb(185, 255, 190)
+                typeface = Typeface.MONOSPACE
+                textSize = max(12f, snapshot.width * 0.025f)
+            }
+            val lineSpacing = textPaint.textSize * 1.35f
+            canvas.drawText("GHOST HUNTER • ${opticalMode.label}", 12f, bannerTop + lineSpacing, textPaint)
+            val telemetryLines = buildOpticalTelemetryText().split("\n")
+            telemetryLines.forEachIndexed { line, value ->
+                canvas.drawText(
+                    value,
+                    12f,
+                    bannerTop + lineSpacing * (line + 2),
+                    textPaint
+                )
+            }
+
+            val fileName = "GHOST_HUNTER_" +
+                SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date()) + ".jpg"
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(
+                        MediaStore.Images.Media.RELATIVE_PATH,
+                        Environment.DIRECTORY_PICTURES + "/GhostHunter"
+                    )
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("MediaStore did not create an image")
+                try {
+                    val output = contentResolver.openOutputStream(uri, "w")
+                        ?: throw IllegalStateException("Cannot open snapshot output")
+                    output.use {
+                        check(snapshot.compress(Bitmap.CompressFormat.JPEG, 94, it)) {
+                            "JPEG encoder failed"
+                        }
+                    }
+                    val completed = ContentValues().apply {
+                        put(MediaStore.Images.Media.IS_PENDING, 0)
+                    }
+                    contentResolver.update(uri, completed, null, null)
+                    toast("Снимок сохранён: Pictures/GhostHunter")
+                } catch (error: Exception) {
+                    contentResolver.delete(uri, null, null)
+                    throw error
+                }
+            } else {
+                val directory = File(
+                    getExternalFilesDir(Environment.DIRECTORY_PICTURES),
+                    "GhostHunter"
+                )
+                if (!directory.exists() && !directory.mkdirs()) {
+                    throw IllegalStateException("Cannot create app Pictures folder")
+                }
+                val file = File(directory, fileName)
+                FileOutputStream(file).use {
+                    check(snapshot.compress(Bitmap.CompressFormat.JPEG, 94, it)) {
+                        "JPEG encoder failed"
+                    }
+                }
+                toast("Снимок сохранён в памяти приложения")
+            }
+        } catch (error: Exception) {
+            Log.e("GHOST_HUNTER", "Snapshot save failed", error)
+            toast("Не удалось сохранить снимок: ${error.message ?: "unknown"}")
+        } finally {
+            snapshot.recycle()
+        }
+    }
+
     private fun requestRecordPermissionAndStart() {
         if (recording) {
             toast("Запись уже идёт")
