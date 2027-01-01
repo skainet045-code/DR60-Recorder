@@ -123,6 +123,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var batteryLevel = -1
     private var batteryRefreshAt = 0L
     private var actualInputSampleRate = 0
+    private var folderFileCount = 0
 
     @Volatile private var recording = false
     @Volatile private var recordingStartedAt = 0L
@@ -247,7 +248,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             lcd.level = inputLevel
             lcd.modeLabel = mode.label
             lcd.folderLabel = folder
-            lcd.fileNumber = selectedFile?.let { fileNumber(it.name) } ?: 0
+            lcd.fileNumber = folderFileCount
             lcd.isRecording = recording
             lcd.isPlaying = playbackThread?.isAlive == true && !playbackPaused
             val total = playbackSampleCount
@@ -355,7 +356,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 dp(16),
                 dp(12) + statusBarInset,
                 dp(16),
-                dp(40) + navigationBarInset
+                dp(56) + navigationBarInset
             )
             windowInsets
         }
@@ -623,7 +624,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         previewFrame.addView(cameraProcessedImage, FrameLayout.LayoutParams(-1, -1))
         cameraStatusOverlay = TextView(this).apply {
-            text = "CAMERA OFF • PRESS CAM ON"
+            text = getString(R.string.camera_off_overlay)
             textSize = 10f
             setTextColor(Color.rgb(145, 255, 156))
             typeface = Typeface.MONOSPACE
@@ -653,6 +654,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 Color.WHITE
             ) {
                 cameraMode = option
+                if (cameraEnabled) cameraStatusOverlay.text = getString(R.string.camera_active_overlay, cameraMode.label)
                 previousCameraLuma = null
         latestProcessedCameraBitmap?.recycle()
         latestProcessedCameraBitmap = null
@@ -665,7 +667,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         cameraToggleButton = makeButton(getString(R.string.camera_on), Color.rgb(48, 105, 60), Color.WHITE) {
             if (cameraEnabled) {
                 stopCamera()
-                cameraStatusOverlay.text = "CAMERA OFF • PRESS CAM ON"
+                cameraStatusOverlay.text = getString(R.string.camera_off_overlay)
             } else requestCameraPermissionAndStart()
         }
         cameraActions.addView(cameraToggleButton, equalWeight())
@@ -919,9 +921,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             page.visibility = if (pageIndex == currentUiPage) View.VISIBLE else View.GONE
         }
         pageDots.text = when (currentUiPage) {
-            0 -> "●  ○  ○     SWIPE LEFT / RIGHT"
-            1 -> "○  ●  ○     SWIPE LEFT / RIGHT"
-            else -> "○  ○  ●     SWIPE LEFT / RIGHT"
+            0 -> "●  ○  ○     " + getString(R.string.swipe_navigation)
+            1 -> "○  ●  ○     " + getString(R.string.swipe_navigation)
+            else -> "○  ○  ●     " + getString(R.string.swipe_navigation)
         }
     }
 
@@ -998,6 +1000,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             return
         }
         sensorScanActive = true
+        if (::radarView.isInitialized) radarView.setScanning(true)
         lastMagneticSampleAt = 0L
         sensorScanStartedAt = SystemClock.elapsedRealtime()
         magneticDataStale = false
@@ -1096,11 +1099,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (!::sensorManager.isInitialized) return
         sensorManager.unregisterListener(this)
         sensorScanActive = false
+        if (::radarView.isInitialized) radarView.clearDetection()
         ui.removeCallbacks(sensorHealthTicker)
         ui.removeCallbacks(calibrationTicker)
         calibrationStartedAt = 0L
-        if (::sensorStatusLabel.isInitialized) sensorStatusLabel.text = "SCANNER STOPPED"
-        if (::sensorEventLabel.isInitialized) sensorEventLabel.text = "EVENT: scan stopped"
+        if (::sensorStatusLabel.isInitialized) sensorStatusLabel.text = getString(R.string.scanner_stopped)
+        if (::sensorEventLabel.isInitialized) sensorEventLabel.text = getString(R.string.scan_stopped_event)
     }
 
     private fun addSensorLog(message: String) {
@@ -1186,7 +1190,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     latestMagneticDeviation = deviation
                     magneticGraph.addSample(deviation)
                     magneticBaselineLabel.text = String.format(Locale.US, "HORIZONTAL VECTOR Δ: %.2f µT", deviation)
-                    val candidate = deviation >= 4.5f
+                    val candidate = RadarDetectionPolicy.isAnomaly(deviation)
                     if (candidate) consecutiveMagneticHits++ else consecutiveMagneticHits = 0
                     val active = consecutiveMagneticHits >= 3
                     if (!candidate && deviation < 3.0f) {
@@ -1344,13 +1348,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         return Regex("_(\\d+)").find(name)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
     }
 
-    private fun newRecordingFile(folderName: String = folder): File =
+    private fun newRecordingFile(folderName: String): File =
         recordingFileStore.createNextFile(folderName)
 
     private fun refreshFiles() {
         if (!::filesContainer.isInitialized) return
         filesContainer.removeAllViews()
         val list = filesInFolder()
+        folderFileCount = list.size
         if (selectedFile != null && !selectedFile!!.exists()) {
             selectedFile = null
             resetPlaybackSelectionState()
@@ -1385,8 +1390,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             }
         }
         updateSelectedLabel()
+        if (::playbackToggleButton.isInitialized) playbackToggleButton.isEnabled = selectedFile?.exists() == true && !recording
         lcd.folderLabel = folder
-        lcd.fileNumber = selectedFile?.let { fileNumber(it.name) } ?: 0
+        lcd.fileNumber = folderFileCount
         lcd.invalidate()
     }
 
@@ -1507,7 +1513,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (::playbackTimeLabel.isInitialized) playbackTimeLabel.text = "00:00 / --:--"
         if (::lcd.isInitialized) {
             lcd.elapsedMillis = 0L
-            lcd.fileNumber = selectedFile?.let { fileNumber(it.name) } ?: 0
+            lcd.fileNumber = folderFileCount
             lcd.isPlaying = false
             lcd.invalidate()
         }
@@ -1691,6 +1697,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         cameraEnabled = true
         cameraPreview.visibility = View.VISIBLE
         cameraToggleButton.text = getString(R.string.camera_off)
+        cameraStatusOverlay.text = getString(R.string.camera_active_overlay, cameraMode.label)
+        cameraTelemetryLabel.text = getString(R.string.camera_standby_telemetry)
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             try {
@@ -1711,13 +1719,17 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 }
                 provider.unbindAll()
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, stillCapture, analysis)
-                runOnUiThread { cameraTelemetryLabel.text = "CAMERA LIVE • " + cameraMode.label; toast(getString(R.string.camera_started)) }
+                runOnUiThread {
+                    cameraStatusOverlay.text = getString(R.string.camera_active_overlay, cameraMode.label)
+                    updateCameraTelemetry()
+                    toast(getString(R.string.camera_started))
+                }
             } catch (error: Exception) {
                 Log.e("GHOST_HUNTER", "Camera start failed", error)
                 runOnUiThread {
                     cameraEnabled = false
                     cameraToggleButton.text = getString(R.string.camera_on)
-                    cameraStatusOverlay.text = "CAMERA ERROR • TRY AGAIN"
+                    cameraStatusOverlay.text = getString(R.string.camera_error_overlay)
                     cameraPreview.visibility = View.GONE
                     cameraProcessedImage.visibility = View.GONE
                     toast(getString(R.string.camera_error, error.message ?: "unavailable"))
@@ -1738,8 +1750,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             cameraProcessedImage.setImageBitmap(null)
             cameraProcessedImage.visibility = View.GONE
         }
-        if (::cameraStatusOverlay.isInitialized) cameraStatusOverlay.text = "CAMERA OFF • PRESS CAM ON"
-        if (::cameraTelemetryLabel.isInitialized) cameraTelemetryLabel.text = "CAMERA OFF • Δ MAG / AUDIO / TIME STANDBY"
+        if (::cameraStatusOverlay.isInitialized) cameraStatusOverlay.text = getString(R.string.camera_off_overlay)
+        if (::cameraTelemetryLabel.isInitialized) cameraTelemetryLabel.text = getString(R.string.camera_standby_telemetry)
     }
 
     private fun analyzeCameraFrame(image: ImageProxy) {
@@ -1833,9 +1845,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun updateCameraTelemetry() {
         if (!cameraEnabled) return
         val time = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date())
-        cameraTelemetryLabel.text = String.format(Locale.US,
-            "Δ MAG: %.2f µT   AUDIO: %02d%%   %s",
-            latestMagneticDeviation, (inputLevel * 100f).toInt().coerceIn(0, 100), time)
+        cameraStatusOverlay.text = getString(R.string.camera_active_overlay, cameraMode.label)
+        cameraTelemetryLabel.text = getString(
+            R.string.camera_live_telemetry,
+            String.format(Locale.US, "%.2f µT", latestMagneticDeviation),
+            String.format(Locale.US, "%02d%%", (inputLevel * 100f).toInt().coerceIn(0, 100)),
+            time
+        )
     }
 
     private fun captureCameraSnapshot() {
@@ -1951,7 +1967,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             return
         }
         val target = try {
-            newRecordingFile(recordingFolder)
+            newRecordingFile(recordingFolder).also {
+                check(it.parentFile?.name == recordingFolder) { "Recording folder mismatch" }
+            }
         } catch (error: Exception) {
             recorder.release()
             toast(getString(R.string.file_create_failed, error.message ?: "storage error"))
@@ -2030,6 +2048,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                                 if (clip != null && clip.isNotEmpty()) {
                                     try {
                                         val eventFile = newRecordingFile(recordingFolder)
+                                        check(eventFile.parentFile?.name == recordingFolder) { "Auto-capture folder mismatch" }
                                         val eventWriter = ImaAdpcmWaveWriter(eventFile, selectedMode.sampleRate)
                                         eventWriter.writeSamples(clip, clip.size)
                                         eventWriter.finish()
@@ -2075,11 +2094,16 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 ui.post {
                     recordedMillis = (SystemClock.elapsedRealtime() - recordingStartedAt)
                         .coerceAtLeast(0L)
-                    selectedFile = target
-                    addInvestigationLog("REC SAVED", "Manual recording saved", target)
+                    selectedFile = RecordingSelectionPolicy.selectSavedRecording(target, folder) ?: target
+                    addInvestigationLog("REC SAVED", getString(R.string.log_manual_saved), target)
                     playbackData = null
-                    playbackSampleCount = 0
                     playbackPosition = 0
+                    val decodedMetadata = try { ImaAdpcmWaveReader.decode(target) } catch (error: Exception) {
+                        Log.e("GHOST_HUNTER", "Could not inspect saved recording", error)
+                        null
+                    }
+                    playbackSampleCount = decodedMetadata?.samples?.size ?: 0
+                    playbackRate = decodedMetadata?.sampleRate ?: selectedMode.sampleRate
                     refreshFiles()
                     toast(getString(R.string.recording_saved_selected, target.name))
                 }
@@ -3043,7 +3067,9 @@ private class MagneticRadarView(context: android.content.Context) : View(context
         override fun run() {
             if (!isAttachedToWindow) return
             val now = SystemClock.elapsedRealtime()
-            sweepAngle = ((now % 3000L).toFloat() / 3000f) * (2f * Math.PI.toFloat()) - Math.PI.toFloat() / 2f
+            if (live) {
+                sweepAngle = ((now % 3000L).toFloat() / 3000f) * (2f * Math.PI.toFloat()) - Math.PI.toFloat() / 2f
+            }
             anomalies.removeAll { now - it.createdAt > 4500L }
             invalidate()
             handler.postDelayed(this, 33L)
@@ -3065,7 +3091,7 @@ private class MagneticRadarView(context: android.content.Context) : View(context
         live = true
         currentDeviation = value.coerceAtLeast(0f)
         val now = SystemClock.elapsedRealtime()
-        if (anomalyConfirmed && value >= 5.5f && now - lastEventAt >= 650L) {
+        if (anomalyConfirmed && RadarDetectionPolicy.isAnomaly(value) && now - lastEventAt >= 650L) {
             val angle = kotlin.math.atan2(x, -y)
             val normalizedRadius = 0.30f + (value / 24f).coerceIn(0f, 1f) * 0.58f
             anomalies.add(Anomaly(angle, normalizedRadius, value, now))
@@ -3078,6 +3104,13 @@ private class MagneticRadarView(context: android.content.Context) : View(context
     fun clearDetection() {
         live = false
         currentDeviation = 0f
+        anomalies.clear()
+        invalidate()
+    }
+
+    fun setScanning(scanning: Boolean) {
+        live = scanning
+        if (!scanning) currentDeviation = 0f
         invalidate()
     }
 
@@ -3120,11 +3153,11 @@ private class MagneticRadarView(context: android.content.Context) : View(context
             canvas.drawCircle(x, y, dotRadius * (if (crossed) 2.6f else 2f), blipGlow)
             canvas.drawCircle(x, y, dotRadius * (if (crossed) 1.35f else 1f), blipPaint)
         }
-        canvas.drawText(if (live) "SONAR • LIVE" else "SONAR • STANDBY", 10f * density, 17f * density, labels)
-        canvas.drawText("SWEEP 3.0s", 10f * density, height - 8f * density, labels)
-        canvas.drawText("BLIPS ${anomalies.size}/8", width - 82f * density, height - 8f * density, labels)
+        canvas.drawText(context.getString(if (live) R.string.sonar_live else R.string.sonar_standby), 10f * density, 17f * density, labels)
+        canvas.drawText(context.getString(R.string.sonar_sweep), 10f * density, height - 8f * density, labels)
+        canvas.drawText(context.getString(R.string.sonar_blips, anomalies.size), width - 82f * density, height - 8f * density, labels)
         if (live) canvas.drawText(String.format(Locale.US, "Δ %.1f µT", currentDeviation), cx - 29f * density, cy + radius * 0.76f, labels)
-        else canvas.drawText("WAITING FOR LIVE DATA", cx - 72f * density, cy + 5f * density, labels)
+        else canvas.drawText(context.getString(R.string.sonar_waiting), cx - 72f * density, cy + 5f * density, labels)
     }
 }
 
