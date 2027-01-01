@@ -112,4 +112,13 @@ IMA ADPCM 4-bit WAV • Internal storage</string>
     <string name="log_magnitude_change">Magnitude change %.2f µT</string>
 
     <string name="scan_waiting_event">EVENT: waiting for scan</string>
+
+    <string name="scanner_running_compass">SCANNING • MAG + COMPASS</string>
+    <string name="scanner_running_mag_only">SCANNING • MAG ONLY</string>
+    <string name="scanner_no_magnetometer">ERROR: NO MAGNETOMETER</string>
+    <string name="scanner_already_running">SCANNER ALREADY RUNNING</string>
+    <string name="scan_active_event">EVENT: scanner is active</string>
+    <string name="scan_waiting_live_event">EVENT: waiting for first live sample</string>
+    <string name="scanner_unavailable_event">EVENT: this device has no magnetometer</string>
+
 </resources>
