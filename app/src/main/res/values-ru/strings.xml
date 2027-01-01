@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">GHOST HUNTER</string>
+    <string name="app_name">Ghost Hunter — EVP Recorder</string>
     <string name="folder">ПАПКА</string>
     <string name="rec">ЗАПИСЬ</string>
     <string name="stop">СТОП</string>
