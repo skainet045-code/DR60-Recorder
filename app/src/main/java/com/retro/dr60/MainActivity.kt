@@ -1863,7 +1863,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             // Wait briefly for the recording thread to finalize the WAV header
             // before PLAY can open the just-recorded file.
             try {
-                recordThread?.join(5000L)
+                recordThread?.join(if (force) 1500L else 5000L)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
