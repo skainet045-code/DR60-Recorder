@@ -1132,7 +1132,6 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 ) {
                     stopPlayback()
                     selectedFile = file
-                    selectedFile = file
                     resetPlaybackSelectionState()
                     updateSelectedLabel()
                     refreshFiles()
@@ -1225,6 +1224,24 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             investigationLogContainer.addView(View(this).apply {
                 setBackgroundColor(Color.rgb(49, 72, 54))
             }, LinearLayout.LayoutParams(-1, dp(1)))
+        }
+    }
+
+    private fun resetPlaybackSelectionState() {
+        recordedMillis = 0L
+        playbackPosition = 0
+        playbackSampleCount = 0
+        playbackData = null
+        pendingSeekSample = -1
+        playbackRate = mode.sampleRate
+        playbackPaused = false
+        if (::seekBar.isInitialized) seekBar.progress = 0
+        if (::playbackTimeLabel.isInitialized) playbackTimeLabel.text = "00:00 / --:--"
+        if (::lcd.isInitialized) {
+            lcd.elapsedMillis = 0L
+            lcd.fileNumber = selectedFile?.let { fileNumber(it.name) } ?: 0
+            lcd.isPlaying = false
+            lcd.invalidate()
         }
     }
 
@@ -1845,9 +1862,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             pendingSeekSample = -1
             playbackPosition = 0
             playbackThread = null
+            if (::playbackTimeLabel.isInitialized) playbackTimeLabel.text = "00:00 / --:--"
         }
         if (::seekBar.isInitialized) seekBar.progress = 0
-        if (::lcd.isInitialized) lcd.isPlaying = false
+        if (::lcd.isInitialized) {
+            lcd.isPlaying = false
+            lcd.elapsedMillis = 0L
+            lcd.invalidate()
+        }
     }
 
     private fun togglePlayback() {
@@ -1888,6 +1910,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         playbackPosition = 0
         playbackThread = Thread {
             var track: AudioTrack? = null
+            var completedNormally = false
             try {
                 val decoded = ImaAdpcmWaveReader.decode(file)
                 playbackData = decoded.samples
@@ -1962,6 +1985,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 if (!playbackStopRequested) {
                     track.stop()
                     playbackPosition = decoded.samples.size
+                    completedNormally = true
                 }
             } catch (error: Exception) {
                 ui.post { toast("Ошибка воспроизведения: " + (error.message ?: "unknown")) }
@@ -1972,13 +1996,24 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 }
                 if (playbackTrack === track) playbackTrack = null
                 playbackData = null
-                playbackSampleCount = 0
+                if (!completedNormally) {
+                    playbackSampleCount = 0
+                    playbackPosition = 0
+                    pendingSeekSample = -1
+                }
                 playbackPaused = false
                 playbackStopRequested = false
                 ui.post {
                     lcd.isPlaying = false
-                    seekBar.progress = 0
+                    if (!completedNormally) {
+                        seekBar.progress = 0
+                        playbackTimeLabel.text = "00:00 / --:--"
+                        lcd.elapsedMillis = 0L
+                    } else {
+                        seekBar.progress = 1000
+                    }
                     playbackThread = null
+                    lcd.invalidate()
                 }
             }
         }.apply {
