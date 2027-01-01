@@ -233,6 +233,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private val clockUpdater = object : Runnable {
         override fun run() {
             val elapsed = currentElapsedMillis()
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastBatteryRefreshAt >= 5000L) updateBatteryLevel()
             lcd.elapsedMillis = elapsed
             lcd.level = inputLevel
             lcd.modeLabel = mode.label
@@ -250,6 +252,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             if (::playbackTimeLabel.isInitialized) {
                 val totalMillis = total.toLong() * 1000L / max(1, playbackRate)
                 playbackTimeLabel.text = "${formatTime(currentElapsedMillis())} / ${formatTime(totalMillis)}"
+            }
+            if (::bottomPlayButton.isInitialized) {
+                bottomPlayButton.text = if (playbackThread?.isAlive == true && !playbackPaused) "PAUSE" else "PLAY"
             }
             lcd.invalidate()
             if (::cameraTelemetryLabel.isInitialized) updateCameraTelemetry()
@@ -333,6 +338,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         super.onDestroy()
     }
 
+    private fun widthOf(view: View): Float = if (view.width > 0) view.width.toFloat() else resources.displayMetrics.widthPixels.toFloat() - dp(32)
+
     private fun updateBatteryLevel() {
         val value = try { batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) } catch (_: Exception) { -1 }
         if (value in 0..100) batteryPercent = value
@@ -403,6 +410,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(subtitle, fullWidth(25))
 
         lcd = LcdView(this)
+        lcd.setOnTouchListener { _, event ->
+            val holdLeft = widthOf(lcd) * 0.30f
+            val holdRight = widthOf(lcd) * 0.62f
+            if (event.action == android.view.MotionEvent.ACTION_UP &&
+                event.y <= dp(36) && event.x >= holdLeft && event.x <= holdRight
+            ) {
+                holdEnabled = !holdEnabled
+                lcd.holdEnabled = holdEnabled
+                lcd.invalidate()
+                toast(if (holdEnabled) "HOLD enabled — REC / STOP / ERASE / FOLDER locked" else "HOLD released")
+                true
+            } else false
+        }
         val lcdParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             dp(178)
@@ -1972,12 +1992,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 }
                 if (playbackTrack === track) playbackTrack = null
                 playbackData = null
-                playbackSampleCount = 0
+                val completedNaturally = !playbackStopRequested &&
+                    playbackSampleCount > 0 && playbackPosition >= playbackSampleCount
+                if (completedNaturally) {
+                    playbackPosition = playbackSampleCount
+                } else {
+                    playbackSampleCount = 0
+                    playbackPosition = 0
+                }
                 playbackPaused = false
                 playbackStopRequested = false
                 ui.post {
                     lcd.isPlaying = false
-                    seekBar.progress = 0
+                    seekBar.progress = if (completedNaturally) 1000 else 0
                     playbackThread = null
                 }
             }
@@ -2019,6 +2046,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         var fileNumber = 0
         var isRecording = false
         var isPlaying = false
+        var holdEnabled = false
+        var batteryPercent = 0
 
         private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(164, 176, 154) // #A4B09A classic LCD
@@ -2048,8 +2077,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
             smallPaint.textSize = dp(10).toFloat()
             canvas.drawText(if (isRecording) "REC  ●" else if (isPlaying) "PLAY  ▶" else "STOP", dp(18).toFloat(), dp(25).toFloat(), smallPaint)
-            canvas.drawText("HOLD", width * 0.42f, dp(25).toFloat(), smallPaint)
-            canvas.drawText("BAT  ▰▰", width - dp(72).toFloat(), dp(25).toFloat(), smallPaint)
+            canvas.drawText(if (holdEnabled) "HOLD ON" else "HOLD OFF", width * 0.34f, dp(25).toFloat(), smallPaint)
+            canvas.drawText("BAT $batteryPercent%", width - dp(76).toFloat(), dp(25).toFloat(), smallPaint)
 
             textPaint.textSize = dp(47).toFloat()
             val seconds = elapsedMillis / 1000L
