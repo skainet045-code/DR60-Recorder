@@ -1112,7 +1112,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (!::filesContainer.isInitialized) return
         filesContainer.removeAllViews()
         val list = filesInFolder()
-        if (selectedFile != null && !selectedFile!!.exists()) selectedFile = null
+        if (selectedFile != null && !selectedFile!!.exists()) {
+            selectedFile = null
+            resetPlaybackSelectionState()
+        }
 
         if (list.isEmpty()) {
             filesContainer.addView(TextView(this).apply {
@@ -1210,10 +1213,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                             stopPlayback()
                             folder = file.parentFile?.name ?: folder
                             selectedFile = file
-                            playbackPosition = 0
-                            playbackSampleCount = 0
-                            playbackData = null
-                            seekBar.progress = 0
+                            resetPlaybackSelectionState()
                             refreshFiles()
                             toast(getString(R.string.recording_selected, file.name))
                         } else toast(getString(R.string.audio_file_not_found, path))
@@ -1288,10 +1288,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         stopPlayback()
         selectedFile = list[next]
-        playbackData = null
-        playbackSampleCount = 0
-        playbackPosition = 0
-        seekBar.progress = 0
+        resetPlaybackSelectionState()
         refreshFiles()
     }
 
@@ -1309,8 +1306,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 stopPlayback()
                 if (file.delete()) {
                     selectedFile = null
-                    playbackData = null
-                    playbackSampleCount = 0
+                    resetPlaybackSelectionState()
                     refreshFiles()
                     toast(getString(R.string.recording_deleted))
                 } else {
