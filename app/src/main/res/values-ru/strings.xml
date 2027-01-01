@@ -145,4 +145,5 @@
     <string name="magnetic_graph_max">МАКС. %.1f</string>
     <string name="file_label">ФАЙЛ</string>
     <string name="battery_label">БАТ</string>
+    <string name="app_name">Охотник за призраками — EVP-рекордер</string>
 </resources>
