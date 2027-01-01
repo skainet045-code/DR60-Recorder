@@ -79,7 +79,7 @@
     <string name="auto_capture_armed">АВТОЗАХВАТ АКТИВЕН • ожидание резких изменений звука</string>
     <string name="auto_capture_disabled_status">АВТОЗАХВАТ ВЫКЛЮЧЕН</string>
     <string name="diagnostics_title">ДИАГНОСТИКА МИКРОФОНОВ</string>
-    <string name="play">ПУСК</string>
+
     <string name="spectrum_note">VOICE-LIKE — простая оценка акустического рисунка, а не распознавание речи и не доказательство наличия голоса. Фоновый шум тоже может вызвать срабатывание.</string>
     <string name="camera_low_light_note">LOW-LIGHT BOOST усиливает пиксели видимого изображения; это не тепловизор и не настоящее ночное видение. Результат зависит от камеры телефона и освещения.</string>
 </resources>
