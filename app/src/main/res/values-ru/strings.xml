@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Ghost Hunter — EVP Recorder</string>
+    <string name="audio_format_note">SP 6000 Гц • LP 4000 Гц • WIDE 24000 Гц WAV
+WIDE запрашивает моно-захват 48000 Гц; согласованная частота входа указана в диагностике микрофона
+IMA ADPCM 4 бита • Внутренняя память</string>
     <string name="folder">ПАПКА</string>
     <string name="rec">ЗАПИСЬ</string>
     <string name="stop">СТОП</string>
