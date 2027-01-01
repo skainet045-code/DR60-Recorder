@@ -193,14 +193,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             val stale = if (lastMagneticSampleAt == 0L) now - sensorScanStartedAt > 5000L else now - lastMagneticSampleAt > 3000L
             if (stale && !magneticDataStale) {
                 magneticDataStale = true
-                sensorStatusLabel.text = "NO LIVE MAGNETOMETER DATA"
-                sensorEventLabel.text = "EVENT: sensor data stopped / stale"
+                sensorStatusLabel.text = getString(R.string.sensor_no_live_data)
+                sensorEventLabel.text = getString(R.string.sensor_data_stale)
                 radarView.clearDetection()
                 addSensorLog("Warning: no fresh magnetometer samples")
             } else if (!stale && magneticDataStale) {
                 magneticDataStale = false
-                sensorStatusLabel.text = "SCANNING • LIVE MAG DATA"
-                sensorEventLabel.text = "EVENT: live sensor data restored"
+                sensorStatusLabel.text = getString(R.string.sensor_data_restored)
+                sensorEventLabel.text = getString(R.string.sensor_live_restored)
                 addSensorLog("Live magnetometer data restored")
             }
             ui.postDelayed(this, 1000L)
@@ -255,7 +255,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 playbackTimeLabel.text = "${formatTime(currentElapsedMillis())} / ${formatTime(totalMillis)}"
             }
             if (::bottomPlayButton.isInitialized) {
-                bottomPlayButton.text = if (playbackThread?.isAlive == true && !playbackPaused) "PAUSE" else "PLAY"
+                bottomPlayButton.text = if (playbackThread?.isAlive == true && !playbackPaused) getString(R.string.pause) else getString(R.string.play)
             }
             lcd.invalidate()
             if (::cameraTelemetryLabel.isInitialized) updateCameraTelemetry()
@@ -357,7 +357,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         playbackData = null
         recordedMillis = 0L
         if (::seekBar.isInitialized) seekBar.progress = 0
-        if (::playbackTimeLabel.isInitialized) playbackTimeLabel.text = "00:00 / 00:00"
+        if (::playbackTimeLabel.isInitialized) playbackTimeLabel.text = getString(R.string.zero_playback_time)
         if (::lcd.isInitialized) {
             lcd.elapsedMillis = 0L
             lcd.fileNumber = 0
@@ -420,7 +420,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     holdEnabled = !holdEnabled
                     lcd.holdEnabled = holdEnabled
                     lcd.invalidate()
-                    toast(if (holdEnabled) "HOLD enabled — REC / STOP / ERASE / FOLDER locked" else "HOLD released")
+                    toast(if (holdEnabled) getString(R.string.hold_enabled) else getString(R.string.hold_released))
                 }
                 true
             } else false
@@ -440,9 +440,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         listOf("A", "B", "C", "D").forEach { name ->
             folders.addView(makeButton(name, Color.rgb(96, 101, 104), Color.WHITE) {
                 if (holdEnabled) {
-                    toast("HOLD is ON — release HOLD to change folders")
+                    toast(getString(R.string.hold_folder_locked))
                 } else if (recording || recordThread?.isAlive == true) {
-                    toast("Stop recording before changing folders")
+                    toast(getString(R.string.recording_stop_folder_locked))
                 } else {
                     stopPlayback()
                     folder = name
@@ -696,7 +696,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         cameraToggleButton = makeButton(getString(R.string.camera_button_on), Color.rgb(48, 105, 60), Color.WHITE) {
             if (cameraEnabled) {
                 stopCamera()
-                cameraStatusOverlay.text = "CAMERA OFF • PRESS CAM ON"
+                cameraStatusOverlay.text = getString(R.string.camera_off_overlay)
             } else requestCameraPermissionAndStart()
         }
         cameraActions.addView(cameraToggleButton, equalWeight())
@@ -778,7 +778,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(investigationLogContainer, fullWidth(0))
 
         val note = TextView(this).apply {
-            text = "SP 6000 Hz  •  LP 4000 Hz  •  WIDE 24000 Hz\nWIDE: 48 kHz capture + ultrasonic heterodyne\nIMA ADPCM 4-bit WAV  •  Internal storage"
+            text = getString(R.string.recording_specs_note)
             textSize = 10f
             setTextColor(Color.rgb(165, 170, 169))
             gravity = Gravity.CENTER
@@ -831,8 +831,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun startSensorScan() {
         if (sensorScanActive) {
-            sensorStatusLabel.text = "SCANNER ALREADY RUNNING"
-            sensorEventLabel.text = "EVENT: scanner is active"
+            sensorStatusLabel.text = getString(R.string.scanner_already_running)
+            sensorEventLabel.text = getString(R.string.sensor_scanner_active)
             return
         }
         sensorScanActive = true
@@ -873,8 +873,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         sensorStatusLabel.text = if (magneticRegistered) {
             if (rotationRegistered) "SCANNING • MAG + COMPASS" else "SCANNING • MAG ONLY"
         } else "ERROR: NO MAGNETOMETER"
-        sensorEventLabel.text = if (magneticRegistered) "EVENT: live scan started • press CALIBRATE 20s for baseline" else "EVENT: this device has no magnetometer"
-        magneticBaselineLabel.text = if (magneticRegistered) "BASELINE: press CALIBRATE 20s" else "BASELINE: unavailable"
+        sensorEventLabel.text = if (magneticRegistered) getString(R.string.sensor_scan_live_calibrate) else getString(R.string.sensor_scan_missing)
+        magneticBaselineLabel.text = if (magneticRegistered) getString(R.string.sensor_baseline_press) else getString(R.string.sensor_baseline_unavailable)
         addSensorLog(if (magneticRegistered) "Scan started" else "Scan failed: no magnetometer")
         if (!magneticRegistered) {
             sensorManager.unregisterListener(this)
@@ -885,7 +885,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun beginMagneticCalibration() {
         if (!sensorScanActive) startSensorScan()
         if (!sensorScanActive || magneticSensor == null) {
-            sensorEventLabel.text = "EVENT: magnetometer unavailable"
+            sensorEventLabel.text = getString(R.string.sensor_scan_missing)
             toast(getString(R.string.magnetometer_unavailable))
             return
         }
@@ -897,8 +897,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         calibrationZ = 0.0
         calibrationMagnitudeSum = 0.0
         baselineReady = false
-        magneticBaselineLabel.text = "CALIBRATING: keep phone still (20s)"
-        sensorEventLabel.text = "EVENT: collecting background field"
+        magneticBaselineLabel.text = getString(R.string.sensor_calibrating)
+        sensorEventLabel.text = getString(R.string.sensor_collecting_background)
         addSensorLog("20s calibration started")
         ui.removeCallbacks(calibrationTicker)
         ui.post(calibrationTicker)
@@ -910,8 +910,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         calibrationStartedAt = 0L
         if (calibrationCount <= 0) {
             baselineReady = false
-            magneticBaselineLabel.text = "CALIBRATION FAILED: NO SENSOR DATA"
-            sensorEventLabel.text = "EVENT: no magnetometer samples received"
+            magneticBaselineLabel.text = getString(R.string.sensor_calibration_failed)
+            sensorEventLabel.text = getString(R.string.sensor_no_mag_samples)
             addSensorLog("Calibration failed: no samples")
             return
         }
@@ -921,7 +921,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         baselineReady = true
         baselineMagnitude = (calibrationMagnitudeSum / calibrationCount).toFloat()
         magneticBaselineLabel.text = String.format(Locale.US, "BASELINE: %.1f µT • READY", baselineMagnitude)
-        sensorEventLabel.text = "EVENT: baseline calibrated"
+        sensorEventLabel.text = getString(R.string.sensor_baseline_calibrated)
         radarDirectionLabel.text = if (rotationMatrixReady) "MAGNETIC BEARING: MONITORING" else "DIRECTION: WAITING FOR COMPASS"
         radarView.clearDetection()
         addSensorLog(String.format(Locale.US, "Compass baseline set: %.1f µT", baselineMagnitude))
@@ -934,8 +934,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         ui.removeCallbacks(sensorHealthTicker)
         ui.removeCallbacks(calibrationTicker)
         calibrationStartedAt = 0L
-        if (::sensorStatusLabel.isInitialized) sensorStatusLabel.text = "SCANNER STOPPED"
-        if (::sensorEventLabel.isInitialized) sensorEventLabel.text = "EVENT: scan stopped"
+        if (::sensorStatusLabel.isInitialized) sensorStatusLabel.text = getString(R.string.scanner_stopped)
+        if (::sensorEventLabel.isInitialized) sensorEventLabel.text = getString(R.string.sensor_scan_stopped)
     }
 
     private fun addSensorLog(message: String) {
@@ -1041,7 +1041,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         } catch (error: Exception) {
             Log.e("GHOST_HUNTER", "Sensor callback failed", error)
-            if (::sensorEventLabel.isInitialized) sensorEventLabel.text = "SENSOR ERROR: ${error.javaClass.simpleName}"
+            if (::sensorEventLabel.isInitialized) sensorEventLabel.text = getString(R.string.sensor_error, error.javaClass.simpleName)
         }
     }
 
@@ -1052,7 +1052,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {
         if (sensor?.type == Sensor.TYPE_MAGNETIC_FIELD && accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE) {
-            if (::sensorEventLabel.isInitialized) sensorEventLabel.text = "MAGNETOMETER: LOW ACCURACY"
+            if (::sensorEventLabel.isInitialized) sensorEventLabel.text = getString(R.string.sensor_low_accuracy)
         }
     }
 
@@ -1320,7 +1320,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun confirmErase() {
         if (holdEnabled) {
-            toast("HOLD is ON — release HOLD to erase recordings")
+            toast(getString(R.string.hold_erase_locked))
             return
         }
         val file = selectedFile
@@ -1347,7 +1347,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun requestRecordPermissionAndStart() {
         if (holdEnabled) {
-            toast("HOLD is ON — release HOLD to record")
+            toast(getString(R.string.hold_record_locked))
             return
         }
         if (recording) {
@@ -1482,15 +1482,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 }
                 provider.unbindAll()
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, stillCapture, analysis)
-                runOnUiThread { cameraTelemetryLabel.text = "CAMERA LIVE • " + cameraMode.label; toast("Camera started") }
+                runOnUiThread { cameraTelemetryLabel.text = getString(R.string.camera_status_live, cameraMode.label); toast(getString(R.string.camera_starting)) }
             } catch (error: Exception) {
                 Log.e("GHOST_HUNTER", "Camera start failed", error)
                 runOnUiThread {
                     cameraEnabled = false
                     cameraToggleButton.text = getString(R.string.camera_button_on)
-                    cameraStatusOverlay.text = "CAMERA ERROR • TRY AGAIN"
+                    cameraStatusOverlay.text = getString(R.string.camera_error_retry)
                     cameraProcessedImage.visibility = View.GONE
-                    toast("Camera error: " + (error.message ?: "unavailable"))
+                    toast(getString(R.string.camera_start_error, error.message ?: "unavailable"))
                 }
             }
         }, ContextCompat.getMainExecutor(this))
@@ -1509,7 +1509,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             cameraProcessedImage.visibility = View.GONE
         }
         if (::cameraStatusOverlay.isInitialized) cameraStatusOverlay.text = "CAMERA OFF • PRESS CAM ON"
-        if (::cameraTelemetryLabel.isInitialized) cameraTelemetryLabel.text = "CAMERA OFF • Δ MAG / AUDIO / TIME STANDBY"
+        if (::cameraTelemetryLabel.isInitialized) cameraTelemetryLabel.text = getString(R.string.camera_telemetry_standby_long)
     }
 
     private fun analyzeCameraFrame(image: ImageProxy) {
@@ -1608,7 +1608,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun captureCameraSnapshot() {
         val capture = imageCapture
         if (!cameraEnabled || capture == null) {
-            toast("Turn CAM ON before taking a snapshot")
+            toast(getString(R.string.camera_snap_on_first))
             return
         }
         val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(java.util.Date())
@@ -1629,11 +1629,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(result: ImageCapture.OutputFileResults) {
                     addInvestigationLog("SNAPSHOT", "Camera snapshot saved: GHOST_HUNTER_$stamp.jpg")
-                    toast("Snapshot saved to Pictures/GhostHunter with telemetry")
+                    toast(getString(R.string.camera_snapshot_saved))
                 }
                 override fun onError(exception: ImageCaptureException) {
                     Log.e("GHOST_HUNTER", "Snapshot failed", exception)
-                    toast("Snapshot failed: " + (exception.message ?: "camera error"))
+                    toast(getString(R.string.camera_snapshot_failed, exception.message ?: "camera error"))
                 }
             })
     }
@@ -1770,7 +1770,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                                 val capture = autoCapture.process(processed, processed.size)
                                 if (capture.started) {
                                     ui.post {
-                                        if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = "EVENT DETECTED • buffering audio"
+                                        if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = getString(R.string.auto_capture_detected)
                                         addInvestigationLog("EVP DETECTED", "Audio level trigger; buffering clip")
                                     }
                                 }
@@ -1782,14 +1782,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                                         eventWriter.writeSamples(clip, clip.size)
                                         eventWriter.finish()
                                         ui.post {
-                                            if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = "EVENT SAVED • " + eventFile.name
+                                            if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = getString(R.string.auto_capture_saved, eventFile.name)
                                             addInvestigationLog("EVP AUTO", "Automatic audio event saved", eventFile)
                                             refreshFiles()
                                             toast("EVP event saved: " + eventFile.name)
                                         }
                                     } catch (_: Exception) {
                                         ui.post {
-                                            if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = "EVENT SAVE ERROR"
+                                            if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = getString(R.string.auto_capture_save_error)
                                         }
                                     }
                                 }
@@ -1844,7 +1844,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun stopAll(force: Boolean = false) {
         if (holdEnabled && !force) {
-            toast("HOLD is ON — release HOLD to stop recording")
+            toast(getString(R.string.hold_stop_locked))
             return
         }
         if (recording) {
@@ -1896,7 +1896,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun togglePlayback() {
         if (recording) {
-            toast("Сначала остановите запись")
+            toast(getString(R.string.stop_recording_before_playback))
             return
         }
         val activeThread = playbackThread
