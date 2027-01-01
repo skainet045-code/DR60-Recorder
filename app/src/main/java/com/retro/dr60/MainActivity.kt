@@ -561,6 +561,8 @@ class MainActivity : Activity(), SensorEventListener {
             return
         }
         calibrationStartedAt = SystemClock.elapsedRealtime()
+        lastRadarBlipAt = 0L
+        radarView.clearDetection()
         filteredEarthFieldReady = false
         calibrationCount = 0
         calibrationX = 0.0
@@ -695,7 +697,9 @@ class MainActivity : Activity(), SensorEventListener {
                         else -> String.format(Locale.US, "DIR: %.0f° %s • MONITORING", bearing, compassDirection(bearing))
                     }
                     val now = SystemClock.elapsedRealtime()
-                    if (active && deviation >= 5.0f && bearing != null && now - lastRadarBlipAt >= 900L) {
+                    if (SonarRadarMath.shouldCreateBlip(active, deviation, bearing != null) &&
+                        now - lastRadarBlipAt >= 900L
+                    ) {
                         radarView.addAnomaly(bearing, deviation, now)
                         lastRadarBlipAt = now
                     }
@@ -1919,6 +1923,10 @@ internal object SonarRadarMath {
         if (!strength.isFinite() || !radius.isFinite() || strength <= 0f || radius <= 0f) return 0f
         return radius * (strength / 25f).coerceIn(0f, 0.88f)
     }
+
+    fun shouldCreateBlip(active: Boolean, deviation: Float, hasBearing: Boolean): Boolean {
+        return active && hasBearing && deviation.isFinite() && deviation >= 5.0f
+    }
 }
 
 private class MagneticRadarView(context: android.content.Context) : View(context) {
@@ -1931,8 +1939,7 @@ private class MagneticRadarView(context: android.content.Context) : View(context
     private val density = resources.displayMetrics.density
     private val sweepStartedAt = SystemClock.elapsedRealtime()
     private val blips = ArrayList<AnomalyBlip>(8)
-    private var deltaX = 0f
-    private var deltaY = 0f
+    private var currentBearing: Float? = null
     private var strength = 0f
     private var hasReading = false
 
@@ -1979,9 +1986,11 @@ private class MagneticRadarView(context: android.content.Context) : View(context
     }
 
     fun setDetection(x: Float, y: Float, value: Float) {
-        deltaX = x
-        deltaY = y
         strength = value.coerceAtLeast(0f)
+        currentBearing = if (strength >= 0.15f) {
+            val degrees = Math.toDegrees(kotlin.math.atan2(x.toDouble(), y.toDouble())).toFloat()
+            SonarRadarMath.normalizeBearing(degrees)
+        } else null
         hasReading = true
         postInvalidateOnAnimation()
     }
@@ -1999,8 +2008,7 @@ private class MagneticRadarView(context: android.content.Context) : View(context
     }
 
     fun clearDetection() {
-        deltaX = 0f
-        deltaY = 0f
+        currentBearing = null
         strength = 0f
         hasReading = false
         blips.clear()
@@ -2046,7 +2054,7 @@ private class MagneticRadarView(context: android.content.Context) : View(context
 
             val angularGap = SonarRadarMath.angularDistance(sweepBearing, contact.bearing)
             val sweepFlash = (1f - angularGap / 8f).coerceIn(0f, 1f)
-            val alpha = (255f * fade * (0.34f + 0.66f * sweepFlash)).toInt().coerceIn(0, 255)
+            val alpha = (255f * fade * (0.62f + 0.38f * sweepFlash)).toInt().coerceIn(0, 255)
             val contactRadius = (3.8f + (contact.strength / 25f).coerceIn(0f, 1f) * 2.2f) * density
             val haloRadius = (12f + (contact.strength / 25f).coerceIn(0f, 1f) * 5f + sweepFlash * 8f) * density
 
@@ -2087,8 +2095,11 @@ private class MagneticRadarView(context: android.content.Context) : View(context
             textPaint.textSize = 10f * resources.displayMetrics.scaledDensity
         }
 
-        val contactText = "CONTACTS " + blips.size
-        canvas.drawText(contactText, cx - 50f * density, cy + radius * 0.73f, textPaint)
+        val azimuthText = currentBearing?.let {
+            String.format(Locale.US, "AZ %03.0f°", it)
+        } ?: "AZ ---"
+        val contactText = azimuthText + "   CONTACTS " + blips.size
+        canvas.drawText(contactText, cx - 69f * density, cy + radius * 0.73f, textPaint)
         canvas.drawText(
             String.format(Locale.US, "DELTA %.2f µT", strength),
             cx - 43f * density,
