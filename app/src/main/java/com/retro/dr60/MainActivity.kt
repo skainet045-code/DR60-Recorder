@@ -141,6 +141,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var cameraPermissionLauncher: ActivityResultLauncher<String>
     @Volatile private var cameraMode = CameraMode.RAW
     private var previousCameraLuma: ByteArray? = null
+    @Volatile private var latestProcessedCameraBitmap: Bitmap? = null
     private lateinit var cameraPreview: PreviewView
     private lateinit var cameraProcessedImage: ImageView
     private lateinit var cameraTelemetryLabel: TextView
@@ -653,6 +654,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             ) {
                 cameraMode = option
                 previousCameraLuma = null
+        latestProcessedCameraBitmap?.recycle()
+        latestProcessedCameraBitmap = null
                 cameraProcessedImage.visibility = if (cameraEnabled && option != CameraMode.RAW) View.VISIBLE else View.GONE
                 if (option == CameraMode.RAW) cameraProcessedImage.setImageBitmap(null)
             }, equalWeight())
@@ -1818,6 +1821,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         runOnUiThread {
             if (cameraEnabled && cameraMode == selected && ::cameraProcessedImage.isInitialized) {
+                val savedFrame = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                latestProcessedCameraBitmap?.recycle()
+                latestProcessedCameraBitmap = savedFrame
                 cameraProcessedImage.setImageBitmap(bitmap)
                 cameraProcessedImage.visibility = View.VISIBLE
             } else bitmap.recycle()
@@ -1833,36 +1839,59 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun captureCameraSnapshot() {
-        val capture = imageCapture
-        if (!cameraEnabled || capture == null) {
+        if (!cameraEnabled || imageCapture == null) {
             toast(getString(R.string.turn_camera_on_for_snapshot))
             return
         }
+        val selectedMode = cameraMode
         val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(java.util.Date())
         val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(java.util.Date())
         val metadata = String.format(Locale.US,
-            "GHOST HUNTER ORIGINAL PHOTO\nTime: %s\nMagnetic deviation: %.2f µT\nAudio input level: %d%%\nSaved directly from the camera as an original JPEG. No app camera filter or visual mode was applied.",
-            time, latestMagneticDeviation, (inputLevel * 100f).toInt().coerceIn(0, 100))
+            "GHOST HUNTER PHOTO\\nTime: %s\\nCamera mode: %s\\nMagnetic deviation: %.2f µT\\nAudio input level: %d%%\\nSaved using the selected in-app camera display mode.",
+            time, selectedMode.label, latestMagneticDeviation, (inputLevel * 100f).toInt().coerceIn(0, 100))
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "GHOST_HUNTER_$stamp.jpg")
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
             put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/GhostHunter")
             put(MediaStore.Images.Media.DESCRIPTION, metadata)
         }
-        val options = ImageCapture.OutputFileOptions.Builder(
-            contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
-        ).build()
-        capture.takePicture(options, ContextCompat.getMainExecutor(this),
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                    addInvestigationLog("SNAPSHOT", "Camera snapshot saved: GHOST_HUNTER_$stamp.jpg")
-                    toast(getString(R.string.snapshot_saved))
-                }
-                override fun onError(exception: ImageCaptureException) {
-                    Log.e("GHOST_HUNTER", "Snapshot failed", exception)
-                    toast(getString(R.string.snapshot_failed, exception.message ?: "camera error"))
-                }
-            })
+        if (selectedMode == CameraMode.RAW) {
+            val capture = imageCapture ?: return
+            val options = ImageCapture.OutputFileOptions.Builder(contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values).build()
+            capture.takePicture(options, ContextCompat.getMainExecutor(this),
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                        addInvestigationLog("SNAPSHOT", "RAW photo saved: GHOST_HUNTER_$stamp.jpg")
+                        toast(getString(R.string.snapshot_saved))
+                    }
+                    override fun onError(exception: ImageCaptureException) {
+                        Log.e("GHOST_HUNTER", "RAW snapshot failed", exception)
+                        toast(getString(R.string.snapshot_failed, exception.message ?: "camera error"))
+                    }
+                })
+            return
+        }
+        val frame = latestProcessedCameraBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+        if (frame == null || frame.isRecycled) {
+            toast("WAIT FOR THE PROCESSED CAMERA IMAGE")
+            return
+        }
+        try {
+            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Could not create gallery item")
+            val output = contentResolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Could not open gallery item")
+            output.use { stream ->
+                if (!frame.compress(Bitmap.CompressFormat.JPEG, 95, stream)) throw IllegalStateException("JPEG encoding failed")
+            }
+            addInvestigationLog("SNAPSHOT", selectedMode.label + " photo saved: GHOST_HUNTER_" + stamp + ".jpg")
+            toast(getString(R.string.snapshot_saved))
+        } catch (error: Exception) {
+            Log.e("GHOST_HUNTER", "Processed snapshot failed", error)
+            toast(getString(R.string.snapshot_failed, error.message ?: "save error"))
+        } finally {
+            frame.recycle()
+        }
     }
 
     private fun createAudioRecord(): AudioRecord? {
