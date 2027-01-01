@@ -2241,7 +2241,7 @@ private class WideSpectrumHeterodyne(
  * fast nonlinear AGC, hard gate and intentionally subtle analogue-like artifacts.
  * The weak one-pole roll-off leaves audible aliasing instead of using a steep AA filter.
  */
-private class Dr60Dsp(
+internal class Dr60Dsp(
     private val inputRate: Int,
     private val outputRate: Int,
     cutoffHz: Double = 2800.0
