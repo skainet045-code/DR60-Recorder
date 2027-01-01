@@ -181,6 +181,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var baselineZ = 0f
     private var baselineMagnitude = 0f
     private var baselineReady = false
+    private var baselineUsesWorldCoordinates = false
     private val sensorLogEntries = mutableListOf<String>()
     private val sensorHealthTicker = object : Runnable {
         override fun run() {
@@ -786,6 +787,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         ui.post(sensorHealthTicker)
         previousMagnetic = null
         baselineReady = false
+        baselineUsesWorldCoordinates = false
         calibrationStartedAt = 0L
         calibrationCount = 0
         calibrationX = 0.0
@@ -817,6 +819,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             if (rotationRegistered) "SCANNING • MAG + COMPASS" else "SCANNING • MAG ONLY"
         } else "ERROR: NO MAGNETOMETER"
         sensorEventLabel.text = if (magneticRegistered) "EVENT: waiting for first live sample" else "EVENT: this device has no magnetometer"
+        radarDirectionLabel.text = "DIRECTION: WAITING FOR LIVE DATA"
         magneticBaselineLabel.text = if (magneticRegistered) "BASELINE: live seed; calibrate for 20s average" else "BASELINE: unavailable"
         addSensorLog(if (magneticRegistered) "Scan started" else "Scan failed: no magnetometer")
         if (!magneticRegistered) {
@@ -862,6 +865,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         baselineY = (calibrationY / calibrationCount).toFloat()
         baselineZ = (calibrationZ / calibrationCount).toFloat()
         baselineReady = true
+        baselineUsesWorldCoordinates = rotationMatrixReady
         baselineMagnitude = (calibrationMagnitudeSum / calibrationCount).toFloat()
         magneticBaselineLabel.text = String.format(Locale.US, "BASELINE: %.1f µT • READY", baselineMagnitude)
         sensorEventLabel.text = "EVENT: baseline calibrated"
@@ -938,6 +942,21 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     calibrationCount++
                     // The independent UI ticker completes calibration after 20 seconds,
                     // even if sensor callbacks are delayed or temporarily stop.
+                } else if (baselineReady && baselineUsesWorldCoordinates != rotationMatrixReady) {
+                    // Android may deliver the first magnetic sample before the
+                    // rotation vector. Re-seed once the coordinate frame changes
+                    // rather than treating that frame change as a magnetic event.
+                    baselineX = ex
+                    baselineY = ey
+                    baselineZ = ez
+                    baselineMagnitude = kotlin.math.sqrt(ex * ex + ey * ey + ez * ez)
+                    baselineUsesWorldCoordinates = rotationMatrixReady
+                    consecutiveMagneticHits = 0
+                    magneticGraph.clear()
+                    radarView.clearDetection()
+                    radarDirectionLabel.text = "DIR: -- • BASELINE FRAME UPDATED"
+                    magneticBaselineLabel.text = String.format(Locale.US, "BASELINE: %.1f µT • FRAME UPDATED", baselineMagnitude)
+                    addSensorLog("Baseline reseeded after coordinate-frame initialization")
                 } else if (baselineReady) {
                     // Magnitude of the magnetic vector is invariant to handset rotation.
                     val currentMagnitude = kotlin.math.sqrt(ex * ex + ey * ey + ez * ez)
@@ -982,11 +1001,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     baselineZ = ez
                     baselineMagnitude = kotlin.math.sqrt(ex * ex + ey * ey + ez * ez)
                     baselineReady = true
+                    baselineUsesWorldCoordinates = rotationMatrixReady
                     consecutiveMagneticHits = 0
                     magneticBaselineLabel.text = String.format(
                         Locale.US, "LIVE BASELINE: %.1f µT • CALIBRATE 20s FOR AVERAGE", baselineMagnitude
                     )
                     sensorEventLabel.text = "EVENT: live scan started"
+                    radarDirectionLabel.text = "DIR: -- • FIELD STABLE"
                     radarView.clearDetection()
                     addSensorLog("Live baseline seeded from first magnetic sample")
                 }
