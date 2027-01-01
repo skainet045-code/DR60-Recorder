@@ -2114,7 +2114,7 @@ private class Dr60Dsp(
  * RIFF/WAVE writer using Microsoft IMA ADPCM (format tag 0x0011), mono blocks.
  * Each block carries one 16-bit predictor, one step-index byte and 256 4-bit deltas.
  */
-private class ImaAdpcmWaveWriter(
+internal class ImaAdpcmWaveWriter(
     private val file: File,
     private val sampleRate: Int
 ) {
