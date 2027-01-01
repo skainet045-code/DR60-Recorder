@@ -10,7 +10,7 @@ Add a third instrument block named OPTICAL & IR SENSOR to GHOST HUNTER. It is an
 - CAM OFF unbinds CameraX and releases the image view; Activity backgrounding pauses the camera through lifecycle.
 
 ## Camera pipeline
-- Use CameraX 1.7.0 modules: camera-core, camera-camera2, camera-lifecycle, camera-view.
+- Use CameraX 1.5.3 modules: camera-core, camera-camera2, camera-lifecycle, camera-view.
 - Bind Preview and ImageAnalysis with ProcessCameraProvider to a LifecycleOwner.
 - ImageAnalysis uses RGBA_8888, a modest 640x480 target, STRATEGY_KEEP_ONLY_LATEST, and a dedicated single-thread executor.
 - Always close ImageProxy in finally.
