@@ -66,6 +66,20 @@
     <string name="snapshot_failed">Snapshot failed: %1$s</string>
     <string name="audio_filter_disclaimer">EVP FILTER affects playback only. Original recordings stay unchanged. Use headphones and compare NORMAL / VOICE / DETAIL. Filtering can reveal details, but cannot prove a sound is a voice.</string>
     <string name="auto_capture_note">Automatic event capture reacts to sudden audio-level changes; it does not identify speech or paranormal activity.</string>
+    <string name="previous">PREV</string>
+    <string name="next">NEXT</string>
+    <string name="erase">ERASE</string>
+    <string name="no_events_yet">NO EVENTS RECORDED YET</string>
+    <string name="mic_scanner">REAL SENSOR SCANNER • HARDWARE DATA</string>
+    <string name="mode_sp_selected">SP — 6000 Hz</string>
+    <string name="mode_lp_selected">LP — 4000 Hz</string>
+    <string name="mode_wide_selected">WIDE — 24000 Hz WAV, 48000 Hz capture request</string>
+    <string name="evp_filter_label">EVP FILTER: %1$s</string>
+    <string name="evp_auto_capture_state">EVP AUTO CAPTURE: %1$s</string>
+    <string name="auto_capture_armed">AUTO CAPTURE ARMED • waiting for sudden audio changes</string>
+    <string name="auto_capture_disabled_status">AUTO CAPTURE DISABLED</string>
+    <string name="diagnostics_title">MIC DIAGNOSTICS</string>
+    <string name="play">PLAY</string>
     <string name="spectrum_note">VOICE-LIKE is a simple acoustic pattern estimate, not speech recognition or proof of a voice. Background noise can trigger it.</string>
     <string name="camera_low_light_note">LOW-LIGHT BOOST amplifies visible sensor pixels; it is not thermal imaging or true night vision. Results depend on the phone camera and available light.</string>
 </resources>
