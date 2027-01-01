@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var mode = RecordMode.SP
     private var playbackEnhancement = PlaybackEnhancement.NORMAL
     private lateinit var evpFilterButton: Button
+    private lateinit var evpSpectrumView: EvpSpectrumView
     private var folder = "A"
     private var selectedFile: File? = null
 
@@ -421,6 +422,18 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             setPadding(dp(4), dp(3), dp(4), dp(8))
         }
         column.addView(audioNote, fullWidth(42))
+
+        column.addView(caption("EVP SPECTRUM • LIVE AUDIO ANALYSIS"), fullWidth(28))
+        evpSpectrumView = EvpSpectrumView(this)
+        column.addView(evpSpectrumView, fullWidth(142))
+        val spectrumNote = TextView(this).apply {
+            text = "VOICE-LIKE is a simple acoustic pattern estimate, not speech recognition or proof of a voice. Background noise can trigger it."
+            textSize = 9f
+            setTextColor(Color.rgb(155, 164, 158))
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(3), dp(4), dp(8))
+        }
+        column.addView(spectrumNote, fullWidth(38))
 
         val navigation = horizontalRow()
         navigation.addView(
@@ -1285,13 +1298,41 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         val previous = previousCameraLuma
         val pixels = IntArray(width * height)
+        var lowLightBlack = 0
+        var lowLightRange = 255
+        var lowLightGamma = 0.62f
+        if (selected == CameraMode.LOW_LIGHT && luma.isNotEmpty()) {
+            val histogram = IntArray(256)
+            var totalLuma = 0L
+            luma.forEach { sample ->
+                val value = sample.toInt() and 0xff
+                histogram[value]++
+                totalLuma += value
+            }
+            fun percentile(target: Int): Int {
+                var accumulated = 0
+                for (value in histogram.indices) {
+                    accumulated += histogram[value]
+                    if (accumulated >= target) return value
+                }
+                return 255
+            }
+            lowLightBlack = percentile((luma.size * 0.06f).toInt()).coerceIn(0, 24)
+            val white = percentile((luma.size * 0.96f).toInt()).coerceAtLeast(lowLightBlack + 32)
+            lowLightRange = (white - lowLightBlack).coerceAtLeast(32)
+            val mean = totalLuma.toFloat() / luma.size / 255f
+            lowLightGamma = (0.58f + mean * 0.38f).coerceIn(0.42f, 0.82f)
+        }
         for (i in luma.indices) {
             val current = luma[i].toInt() and 0xff
             pixels[i] = when (selected) {
                 CameraMode.RAW -> Color.rgb(current, current, current)
                 CameraMode.LOW_LIGHT -> {
-                    val lifted = ((current / 255f).pow(0.62f) * 255f).toInt().coerceIn(0, 255)
-                    Color.rgb(lifted / 3, lifted, lifted / 2)
+                    val stretched = ((current - lowLightBlack).toFloat() / lowLightRange)
+                        .coerceIn(0f, 1f)
+                    val lifted = (stretched.pow(lowLightGamma) * 255f).toInt().coerceIn(0, 255)
+                    val phosphor = (lifted * 0.92f).toInt().coerceIn(0, 255)
+                    Color.rgb((phosphor * 0.28f).toInt(), phosphor, (phosphor * 0.42f).toInt())
                 }
                 CameraMode.MOTION -> {
                     val old = previous?.get(i)?.toInt()?.and(0xff) ?: current
@@ -1467,7 +1508,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                             input
                         }
                         val processed = processor.process(dspInput, count)
-                        if (processed.isNotEmpty()) writer.writeSamples(processed, processed.size)
+                        if (processed.isNotEmpty()) {
+                            writer.writeSamples(processed, processed.size)
+                            if (::evpSpectrumView.isInitialized) {
+                                evpSpectrumView.submit(processed, selectedMode.sampleRate)
+                            }
+                        }
                         inputLevel = processor.lastLevel
                         recordedMillis = (SystemClock.elapsedRealtime() - recordingStartedAt)
                             .coerceAtLeast(0L)
@@ -2247,6 +2293,133 @@ private object ImaAdpcmWaveReader {
 
     private fun readShortSignedLE(raf: RandomAccessFile): Int {
         return readShortLE(raf).toShort().toInt()
+    }
+}
+
+
+private class EvpSpectrumView(context: android.content.Context) : View(context) {
+    private val density = resources.displayMetrics.density
+    @Volatile private var bars = FloatArray(24)
+    @Volatile private var voiceLike = false
+    @Volatile private var hasSignal = false
+    private var voiceVotes = 0
+    private var lastUiUpdate = 0L
+    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(35, 92, 54)
+        strokeWidth = 1f * density
+    }
+    private val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(100, 255, 125)
+        style = Paint.Style.FILL
+        setShadowLayer(5f * density, 0f, 0f, Color.rgb(35, 210, 80))
+    }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(140, 220, 150)
+        textSize = 9f * density
+        typeface = Typeface.MONOSPACE
+    }
+    private val dimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(75, 135, 88)
+        textSize = 8f * density
+        typeface = Typeface.MONOSPACE
+    }
+
+    fun submit(samples: ShortArray, sampleRate: Int) {
+        val count = min(256, samples.size)
+        if (count < 64 || sampleRate <= 0) return
+        val nyquistLimit = sampleRate * 0.45f
+        val lowFrequency = 100f
+        val highFrequency = min(6500f, nyquistLimit).coerceAtLeast(250f)
+        val levels = FloatArray(24)
+        val powers = FloatArray(24)
+        for (band in 0 until 24) {
+            val fraction = band / 23f
+            val frequency = lowFrequency * (highFrequency / lowFrequency).pow(fraction)
+            val omega = 2.0 * Math.PI * frequency / sampleRate
+            val coefficient = 2.0 * kotlin.math.cos(omega)
+            var previous = 0.0
+            var previous2 = 0.0
+            for (i in 0 until count) {
+                val sample = samples[samples.size - count + i].toDouble()
+                val window = 0.5 - 0.5 * kotlin.math.cos(2.0 * Math.PI * i / (count - 1))
+                val current = sample * window + coefficient * previous - previous2
+                previous2 = previous
+                previous = current
+            }
+            val power = (previous * previous + previous2 * previous2 -
+                coefficient * previous * previous2).coerceAtLeast(0.0)
+            powers[band] = power.toFloat()
+            val amplitude = kotlin.math.sqrt(power) / (count * 16384.0)
+            val db = 20.0 * Math.log10(amplitude.coerceAtLeast(0.000003))
+            levels[band] = ((db + 88.0) / 62.0).toFloat().coerceIn(0.025f, 1f)
+        }
+
+        var sumSquares = 0.0
+        var crossings = 0
+        var previousSign = samples[samples.size - count].toInt() >= 0
+        for (i in samples.size - count until samples.size) {
+            val value = samples[i].toInt()
+            sumSquares += value.toDouble() * value
+            val sign = value >= 0
+            if (sign != previousSign) crossings++
+            previousSign = sign
+        }
+        val rms = kotlin.math.sqrt(sumSquares / count) / 32768.0
+        val zeroCrossingRate = crossings.toFloat() / count
+        var speechPower = 0.0
+        var totalPower = 0.0
+        for (band in 0 until 24) {
+            val fraction = band / 23f
+            val frequency = lowFrequency * (highFrequency / lowFrequency).pow(fraction)
+            totalPower += powers[band]
+            if (frequency in 250f..min(3400f, nyquistLimit)) speechPower += powers[band]
+        }
+        val speechRatio = if (totalPower > 0.0) speechPower / totalPower else 0.0
+        val candidate = rms > 0.008 && zeroCrossingRate in 0.012f..0.30f && speechRatio > 0.52
+        voiceVotes = (voiceVotes + if (candidate) 1 else -1).coerceIn(0, 3)
+        val detected = voiceVotes >= 2
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastUiUpdate < 90L) return
+        lastUiUpdate = now
+        post {
+            bars = levels
+            voiceLike = detected
+            hasSignal = rms > 0.0015
+            invalidate()
+        }
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawColor(Color.rgb(2, 15, 8))
+        val left = 10f * density
+        val right = width - 10f * density
+        val top = 29f * density
+        val bottom = height - 27f * density
+        val plotHeight = (bottom - top).coerceAtLeast(1f)
+        canvas.drawText("SPECTRUM 100 Hz — 6.5 kHz*", left, 15f * density, textPaint)
+        canvas.drawText(if (hasSignal) "LIVE" else "WAIT", right - 34f * density, 15f * density, dimPaint)
+        for (i in 0..3) {
+            val y = top + plotHeight * i / 3f
+            canvas.drawLine(left, y, right, y, gridPaint)
+        }
+        val gap = 2f * density
+        val barWidth = ((right - left) - gap * 23f) / 24f
+        val values = bars
+        for (i in values.indices) {
+            val barHeight = max(2f * density, values[i] * plotHeight)
+            val x = left + i * (barWidth + gap)
+            canvas.drawRoundRect(
+                RectF(x, bottom - barHeight, x + barWidth, bottom),
+                2f * density, 2f * density, barPaint
+            )
+        }
+        canvas.drawText("LOW", left, height - 7f * density, dimPaint)
+        canvas.drawText("MID", (left + right) / 2f - 9f * density, height - 7f * density, dimPaint)
+        canvas.drawText("HIGH", right - 27f * density, height - 7f * density, dimPaint)
+        val status = if (voiceLike) "VOICE-LIKE PATTERN: POSSIBLE" else "VOICE-LIKE PATTERN: NOT DETECTED"
+        textPaint.color = if (voiceLike) Color.rgb(255, 190, 85) else Color.rgb(140, 220, 150)
+        canvas.drawText(status, left, height - 17f * density, textPaint)
     }
 }
 
