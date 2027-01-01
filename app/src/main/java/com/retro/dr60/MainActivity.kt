@@ -529,6 +529,8 @@ class MainActivity : Activity(), SensorEventListener {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         } ?: false
         latestEarthFieldReady = false
+        rotationMatrixReady = false
+        filteredEarthFieldReady = false
         sensorStatusLabel.text = if (magneticRegistered) {
             if (rotationRegistered) "SCANNING • MAG + COMPASS" else "SCANNING • MAG ONLY"
         } else "ERROR: NO MAGNETOMETER"
@@ -581,7 +583,7 @@ class MainActivity : Activity(), SensorEventListener {
         baselineMagnitude = (calibrationMagnitudeSum / calibrationCount).toFloat()
         magneticBaselineLabel.text = String.format(Locale.US, "BASELINE: %.1f µT • READY", baselineMagnitude)
         sensorEventLabel.text = "EVENT: baseline calibrated"
-        radarDirectionLabel.text = "DIRECTION: MONITORING"
+        radarDirectionLabel.text = if (rotationMatrixReady) "MAGNETIC BEARING: MONITORING" else "DIRECTION: WAITING FOR COMPASS"
         radarView.clearDetection()
         addSensorLog(String.format(Locale.US, "Compass baseline set: %.1f µT", baselineMagnitude))
     }
@@ -666,9 +668,21 @@ class MainActivity : Activity(), SensorEventListener {
                     if (!candidate && deviation < 3.0f) {
                         baselineMagnitude += (currentMagnitude - baselineMagnitude) * 0.002f
                     }
-                    // Magnitude-only detection has no reliable bearing; avoid a false direction.
-                    radarView.setDetection(null, deviation)
-                    radarDirectionLabel.text = if (active) String.format(Locale.US, "FIELD CHANGE • ROTATION SAFE • %.2f µT", deviation) else "ROTATION-COMPENSATED FIELD • MONITORING"
+                    // Android's rotation matrix maps the magnetic vector into world
+                    // coordinates: X=east, Y=magnetic north, Z=up. Derive a real
+                    // horizontal magnetic bearing only when orientation data is live.
+                    val bearing = if (rotationMatrixReady) {
+                        val horizontal = kotlin.math.sqrt(ex * ex + ey * ey)
+                        if (horizontal >= 1.0f) {
+                            ((Math.toDegrees(kotlin.math.atan2(ex.toDouble(), ey.toDouble())) + 360.0) % 360.0).toFloat()
+                        } else null
+                    } else null
+                    radarView.setDetection(bearing, deviation)
+                    radarDirectionLabel.text = when {
+                        bearing == null -> "FIELD CHANGE • NO COMPASS BEARING • %.2f µT".format(Locale.US, deviation)
+                        active -> String.format(Locale.US, "MAG BEARING %.0f° • FIELD CHANGE %.2f µT", bearing, deviation)
+                        else -> String.format(Locale.US, "MAGNETIC BEARING %.0f° • MONITORING", bearing)
+                    }
                     val now = SystemClock.elapsedRealtime()
                     if (active && now - lastMagneticEventAt >= 3000L) {
                         sensorEventLabel.text = String.format(Locale.US, "FIELD CHANGE: %.2f µT", deviation)
@@ -1882,6 +1896,16 @@ private class MagneticRadarView(context: android.content.Context) : View(context
     private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(75, 150, 91); style = Paint.Style.STROKE; strokeWidth = 1.2f }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(151, 232, 160); textSize = 11f * resources.displayMetrics.scaledDensity; typeface = Typeface.MONOSPACE }
     private val blip = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 180, 65); style = Paint.Style.FILL }
+    private val arrowLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(255, 190, 75)
+        style = Paint.Style.STROKE
+        strokeWidth = 3.2f * resources.displayMetrics.density
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val arrowHead = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(255, 190, 75)
+        style = Paint.Style.FILL
+    }
     private var bearing: Float? = null
     private var strength = 0f
     private var hasReading = false
@@ -1919,13 +1943,29 @@ private class MagneticRadarView(context: android.content.Context) : View(context
         if (activeBearing != null) {
             val rad = Math.toRadians(activeBearing.toDouble())
             val dist = radius * (0.48f + (strength/40f).coerceIn(0f,0.48f))
-            val x = cx+kotlin.math.sin(rad).toFloat()*dist
-            val y = cy-kotlin.math.cos(rad).toFloat()*dist
-            canvas.drawCircle(x,y,7f*density,blip)
-            canvas.drawCircle(x,y,13f*density,grid)
+            val dx = kotlin.math.sin(rad).toFloat()
+            val dy = -kotlin.math.cos(rad).toFloat()
+            val x = cx + dx * dist
+            val y = cy + dy * dist
+            canvas.drawLine(cx, cy, x, y, arrowLine)
+            val headLength = 13f * density
+            val headWidth = 7f * density
+            val baseX = x - dx * headLength
+            val baseY = y - dy * headLength
+            val perpX = -dy
+            val perpY = dx
+            val head = android.graphics.Path().apply {
+                moveTo(x, y)
+                lineTo(baseX + perpX * headWidth, baseY + perpY * headWidth)
+                lineTo(baseX - perpX * headWidth, baseY - perpY * headWidth)
+                close()
+            }
+            canvas.drawPath(head, arrowHead)
+            canvas.drawCircle(cx, cy, 4f * density, blip)
+            canvas.drawCircle(x, y, 4f * density, blip)
         } else {
-            // A scalar field-change reading has no valid compass bearing.
-            // Show its measured magnitude at the centre; do not animate a fake sweep.
+            // Without a fresh rotation-vector sample, show magnitude only;
+            // never invent a direction.
             val markerRadius = (5f + (strength / 4.5f).coerceIn(0f, 3f) * 2f) * density
             canvas.drawCircle(cx, cy, markerRadius, blip)
             canvas.drawText(String.format(Locale.US, "Δ %.2f µT", strength), cx-34f, cy+radius*0.62f, text)
