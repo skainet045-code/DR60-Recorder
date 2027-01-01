@@ -34,4 +34,12 @@ class SonarRadarMathTest {
         assertEquals(88f, maximum, 0.001f)
         assertEquals(0f, SonarRadarMath.radiusForStrength(0f, 100f), 0.001f)
     }
+    @Test
+    fun onlyConfirmedAnomaliesAtFiveMicroteslaCreateRadarContacts() {
+        assertTrue(SonarRadarMath.shouldCreateBlip(active = true, deviation = 5f, hasBearing = true))
+        assertFalse(SonarRadarMath.shouldCreateBlip(active = true, deviation = 4.99f, hasBearing = true))
+        assertFalse(SonarRadarMath.shouldCreateBlip(active = false, deviation = 12f, hasBearing = true))
+        assertFalse(SonarRadarMath.shouldCreateBlip(active = true, deviation = 12f, hasBearing = false))
+    }
+
 }
