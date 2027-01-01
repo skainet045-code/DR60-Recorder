@@ -592,6 +592,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         cameraPreview = PreviewView(this).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
             scaleType = PreviewView.ScaleType.FILL_CENTER
+            visibility = View.GONE
         }
         previewFrame.addView(cameraPreview, FrameLayout.LayoutParams(-1, -1))
         cameraProcessedImage = ImageView(this).apply {
@@ -779,6 +780,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         sensorScanActive = true
         lastMagneticSampleAt = 0L
+        sensorScanStartedAt = SystemClock.elapsedRealtime()
         magneticDataStale = false
         ui.removeCallbacks(sensorHealthTicker)
         ui.post(sensorHealthTicker)
@@ -814,8 +816,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         sensorStatusLabel.text = if (magneticRegistered) {
             if (rotationRegistered) "SCANNING • MAG + COMPASS" else "SCANNING • MAG ONLY"
         } else "ERROR: NO MAGNETOMETER"
-        sensorEventLabel.text = if (magneticRegistered) "EVENT: calibrate before monitoring" else "EVENT: this device has no magnetometer"
-        magneticBaselineLabel.text = if (magneticRegistered) "BASELINE: press CALIBRATE 20s" else "BASELINE: unavailable"
+        sensorEventLabel.text = if (magneticRegistered) "EVENT: waiting for first live sample" else "EVENT: this device has no magnetometer"
+        magneticBaselineLabel.text = if (magneticRegistered) "BASELINE: live seed; calibrate for 20s average" else "BASELINE: unavailable"
         addSensorLog(if (magneticRegistered) "Scan started" else "Scan failed: no magnetometer")
         if (!magneticRegistered) {
             sensorManager.unregisterListener(this)
@@ -971,7 +973,23 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                         addSensorLog(String.format(Locale.US, "Magnitude change %.2f µT", deviation))
                         lastMagneticEventAt = now
                     }
-                } else { magneticBaselineLabel.text = "BASELINE: not calibrated" }
+                } else {
+                    // Establish a provisional live baseline on the first sensor
+                    // event. The explicit CALIBRATE button replaces it with a
+                    // 20-second average; scan itself never starts calibration.
+                    baselineX = ex
+                    baselineY = ey
+                    baselineZ = ez
+                    baselineMagnitude = kotlin.math.sqrt(ex * ex + ey * ey + ez * ez)
+                    baselineReady = true
+                    consecutiveMagneticHits = 0
+                    magneticBaselineLabel.text = String.format(
+                        Locale.US, "LIVE BASELINE: %.1f µT • CALIBRATE 20s FOR AVERAGE", baselineMagnitude
+                    )
+                    sensorEventLabel.text = "EVENT: live scan started"
+                    radarView.clearDetection()
+                    addSensorLog("Live baseline seeded from first magnetic sample")
+                }
             }
             Sensor.TYPE_ACCELEROMETER -> if (event.values.size >= 3) motionLabel.text = String.format(Locale.US, "ACCEL: X %.2f Y %.2f Z %.2f m/s²", event.values[0], event.values[1], event.values[2])
             Sensor.TYPE_LIGHT -> if (event.values.isNotEmpty()) lightLabel.text = String.format(Locale.US, "LIGHT: %.1f lux", event.values[0])
@@ -1299,6 +1317,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
+    private fun formatHardwareDb(value: Float): String {
+        return if (!value.isFinite() || value <= -1000f) {
+            "Unknown / Not reported by hardware"
+        } else {
+            String.format(Locale.US, "%.1f", value)
+        }
+    }
+
     private fun showMicrophoneDiagnostics() {
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
         val report = StringBuilder()
@@ -1341,7 +1367,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 } else {
                     report.append("Frequency response: not reported\n")
                 }
-                report.append("Sensitivity: ${mic.sensitivity} dBFS/Pa • max SPL: ${mic.maxSpl} dB • min SPL: ${mic.minSpl} dB\n")
+                report.append(
+                    "Sensitivity: ${formatHardwareDb(mic.sensitivity)} dBFS/Pa • " +
+                        "max SPL: ${formatHardwareDb(mic.maxSpl)} dB • " +
+                        "min SPL: ${formatHardwareDb(mic.minSpl)} dB\n"
+                )
             }
         } catch (error: Exception) {
             report.append("Microphone metadata unavailable: ${error.message}\n")
@@ -2006,6 +2036,34 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             textSize = dp(10).toFloat()
         }
 
+        init {
+            isClickable = true
+            contentDescription = "DR-60 LCD status. Tap the HOLD area to lock or unlock controls."
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val holdArea = event.x in (width * 0.32f)..(width * 0.66f) &&
+                event.y in 0f..dp(36).toFloat()
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> return holdArea || super.onTouchEvent(event)
+                MotionEvent.ACTION_UP -> {
+                    if (holdArea) {
+                        holdEnabled = !holdEnabled
+                        toast(getString(if (holdEnabled) R.string.hold_enabled else R.string.hold_disabled))
+                        invalidate()
+                        performClick()
+                        return true
+                    }
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             val box = RectF(dp(5).toFloat(), dp(5).toFloat(), width - dp(5).toFloat(), height - dp(5).toFloat())
@@ -2016,8 +2074,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
             smallPaint.textSize = dp(10).toFloat()
             canvas.drawText(if (isRecording) "REC  ●" else if (isPlaying) "PLAY  ▶" else "STOP", dp(18).toFloat(), dp(25).toFloat(), smallPaint)
-            canvas.drawText("HOLD", width * 0.42f, dp(25).toFloat(), smallPaint)
-            canvas.drawText("BAT  ▰▰", width - dp(72).toFloat(), dp(25).toFloat(), smallPaint)
+            canvas.drawText(if (holdEnabled) "HOLD ON" else "HOLD OFF", width * 0.36f, dp(25).toFloat(), smallPaint)
+            val batteryText = if (batteryLevel >= 0) "BAT ${batteryLevel}%" else "BAT --"
+            canvas.drawText(batteryText, width - dp(72).toFloat(), dp(25).toFloat(), smallPaint)
 
             textPaint.textSize = dp(47).toFloat()
             val seconds = elapsedMillis / 1000L
