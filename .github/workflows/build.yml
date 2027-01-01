@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - master
+      - 'fix/**'
   workflow_dispatch:
 
 permissions:
@@ -43,7 +44,7 @@ jobs:
           gradle-version: '8.9'
 
       - name: Build debug APK
-        run: gradle --no-daemon --stacktrace assembleDebug
+        run: gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
 
       - name: Upload app-debug.apk
         uses: actions/upload-artifact@v4
