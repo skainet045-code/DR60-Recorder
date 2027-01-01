@@ -417,12 +417,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val folders = horizontalRow()
         listOf("A", "B", "C", "D").forEach { name ->
             folders.addView(makeButton(name, Color.rgb(96, 101, 104), Color.WHITE) {
-                if (recording) {
-                    toast("Остановите запись перед сменой папки")
+                if (holdEnabled) {
+                    toast("HOLD is ON — release HOLD to change folders")
+                } else if (recording || recordThread?.isAlive == true) {
+                    toast("Stop recording before changing folders")
                 } else {
                     stopPlayback()
                     folder = name
-                    selectedFile = null
+                    resetPlaybackSelection()
                     refreshFiles()
                 }
             }, equalWeight())
@@ -711,9 +713,25 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             })
         }
         column.addView(seekBar, fullWidth(46))
+        val playbackActions = horizontalRow()
+        playbackTimeLabel = TextView(this).apply {
+            text = "00:00 / 00:00"
+            textSize = 11f
+            setTextColor(Color.rgb(185, 218, 188))
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        playbackActions.addView(playbackTimeLabel, LinearLayout.LayoutParams(0, dp(42), 1f))
+        bottomPlayButton = makeButton("PLAY / PAUSE", Color.rgb(82, 105, 84), Color.WHITE) { togglePlayback() }.apply {
+            textSize = 11f
+            minWidth = 0
+            minimumWidth = 0
+        }
+        playbackActions.addView(bottomPlayButton, LinearLayout.LayoutParams(dp(132), dp(42)))
+        column.addView(playbackActions, fullWidth(44))
 
         selectedLabel = TextView(this).apply {
-            text = "Нет выбранной записи"
+            text = "NO RECORDING SELECTED"
             textSize = 12f
             setTextColor(Color.rgb(220, 222, 220))
             gravity = Gravity.CENTER_VERTICAL
@@ -1045,6 +1063,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             text = label
             textSize = 12f
             isAllCaps = false
+            isSingleLine = true
+            maxLines = 1
+            minWidth = 0
+            minimumWidth = 0
             setTextColor(foreground)
             typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
             background = GradientDrawable(
@@ -1058,7 +1080,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 cornerRadius = dp(7).toFloat()
                 setStroke(dp(1), Color.argb(90, 20, 20, 20))
             }
-            setPadding(dp(3), dp(4), dp(3), dp(4))
+            setPadding(dp(1), dp(3), dp(1), dp(3))
             setOnClickListener {
                 try {
                     action()
@@ -1091,12 +1113,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun rootFolder(): File = File(filesDir, "DR60")
 
-    private fun folderDirectory(): File = File(rootFolder(), folder).apply {
+    private fun folderDirectory(folderName: String = folder): File = File(rootFolder(), folderName).apply {
         if (!exists()) mkdirs()
     }
 
-    private fun filesInFolder(): List<File> {
-        return folderDirectory().listFiles()
+    private fun filesInFolder(folderName: String = folder): List<File> {
+        return folderDirectory(folderName).listFiles()
             ?.filter { it.isFile && it.extension.equals("wav", true) }
             ?.sortedBy { fileNumber(it.name) }
             ?: emptyList()
@@ -1106,9 +1128,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         return Regex("_(\\d+)").find(name)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
     }
 
-    private fun newRecordingFile(): File {
-        val next = (filesInFolder().maxOfOrNull { fileNumber(it.name) } ?: 0) + 1
-        return File(folderDirectory(), "DR60_" + String.format(Locale.US, "%03d", next) + ".wav")
+    private fun newRecordingFile(folderName: String = folder): File {
+        return RecordingFileAllocator.allocate(folderDirectory(folderName))
     }
 
     private fun refreshFiles() {
@@ -1266,6 +1287,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun confirmErase() {
+        if (holdEnabled) {
+            toast("HOLD is ON — release HOLD to erase recordings")
+            return
+        }
         val file = selectedFile
         if (file == null || !file.exists()) {
             toast("Нет выбранной записи")
@@ -1278,9 +1303,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             .setPositiveButton("УДАЛИТЬ") { _, _ ->
                 stopPlayback()
                 if (file.delete()) {
-                    selectedFile = null
-                    playbackData = null
-                    playbackSampleCount = 0
+                    resetPlaybackSelection()
                     refreshFiles()
                     toast("Запись удалена")
                 } else {
@@ -1346,7 +1369,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 } else {
                     report.append("Frequency response: not reported\n")
                 }
-                report.append("Sensitivity: ${mic.sensitivity} dBFS/Pa • max SPL: ${mic.maxSpl} dB • min SPL: ${mic.minSpl} dB\n")
+                report.append("Sensitivity: ${MicrophoneMetadataFormatter.formatDb(mic.sensitivity)} dBFS/Pa • max SPL: ${MicrophoneMetadataFormatter.formatDb(mic.maxSpl)} dB • min SPL: ${MicrophoneMetadataFormatter.formatDb(mic.minSpl)} dB\n")
             }
         } catch (error: Exception) {
             report.append("Microphone metadata unavailable: ${error.message}\n")
@@ -1401,6 +1424,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (cameraEnabled) return
         cameraEnabled = true
         cameraToggleButton.text = "CAM OFF"
+        cameraPreview.visibility = View.VISIBLE
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             try {
@@ -1442,6 +1466,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         imageCapture = null
         previousCameraLuma = null
         if (::cameraToggleButton.isInitialized) cameraToggleButton.text = "CAM ON"
+        if (::cameraPreview.isInitialized) cameraPreview.visibility = View.GONE
         if (::cameraProcessedImage.isInitialized) {
             cameraProcessedImage.setImageBitmap(null)
             cameraProcessedImage.visibility = View.GONE
@@ -1763,7 +1788,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         toast("REC — запись началась (" + mode.label + ")")
     }
 
-    private fun stopAll() {
+    private fun stopAll(force: Boolean = false) {
+        if (holdEnabled && !force) {
+            toast("HOLD is ON — release HOLD to stop recording")
+            return
+        }
         if (recording) {
             try {
                 audioRecord?.stop()
@@ -1963,7 +1992,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun toast(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        currentToast?.cancel()
+        currentToast = Toast.makeText(this, message, Toast.LENGTH_SHORT)
+        currentToast?.show()
     }
 
     companion object {
