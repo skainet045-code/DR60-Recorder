@@ -86,4 +86,29 @@ IMA ADPCM 4-bit WAV • Internal storage</string>
 
     <string name="spectrum_note">VOICE-LIKE is a simple acoustic pattern estimate, not speech recognition or proof of a voice. Background noise can trigger it.</string>
     <string name="camera_low_light_note">LOW-LIGHT BOOST amplifies visible sensor pixels; it is not thermal imaging or true night vision. Results depend on the phone camera and available light.</string>
+
+    <string name="swipe_navigation">SWIPE LEFT / RIGHT</string>
+    <string name="scanner_stopped">SCANNER STOPPED</string>
+    <string name="scan_stopped_event">EVENT: scan stopped</string>
+    <string name="sonar_live">SONAR • LIVE</string>
+    <string name="sonar_standby">SONAR • STANDBY</string>
+    <string name="sonar_sweep">SWEEP 3.0s</string>
+    <string name="sonar_blips">BLIPS %1$d/8</string>
+    <string name="sonar_waiting">WAITING FOR LIVE DATA</string>
+    <string name="sonar_calibration_note">Calibration averages the magnetic field vector for 20 seconds. The graph shows deviation from that baseline. Movement, magnets, metal, chargers and nearby electronics can cause changes; this is not a paranormal detector.</string>
+    <string name="camera_off_overlay">CAMERA OFF • PRESS CAM ON</string>
+    <string name="camera_active_overlay">CAMERA ON • %1$s</string>
+    <string name="camera_standby_telemetry">CAMERA OFF • Δ MAG / AUDIO / TIME STANDBY</string>
+    <string name="camera_live_telemetry">Δ MAG %1$s • AUDIO %2$s • %3$s • LIVE</string>
+    <string name="camera_error_overlay">CAMERA ERROR • TRY AGAIN</string>
+    <string name="log_manual_started">Manual recording started</string>
+    <string name="log_manual_saved">Manual recording saved</string>
+    <string name="log_audio_trigger">Audio level trigger; buffering clip</string>
+    <string name="log_auto_saved">Automatic audio event saved</string>
+    <string name="log_calibration_started">Calibration started (20s)</string>
+    <string name="log_scan_started">Scan started</string>
+    <string name="log_scan_stopped">Scan stopped</string>
+    <string name="log_scan_failed">Scan failed: no magnetometer</string>
+    <string name="log_magnitude_change">Magnitude change %.2f µT</string>
+
 </resources>
