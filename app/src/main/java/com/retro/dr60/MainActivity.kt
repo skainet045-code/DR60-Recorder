@@ -421,7 +421,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     if (selected) Color.rgb(72, 105, 79) else Color.rgb(72, 82, 76),
                     Color.WHITE
                 ) {
-                    if (recording) {
+                    if (holdEnabled) {
+                        toast(getString(R.string.hold_unlock_controls))
+                    } else if (recording) {
                         toast(getString(R.string.mode_cannot_change_while_recording))
                     } else {
                         mode = option
@@ -455,7 +457,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             equalWeight()
         )
         recordControls.addView(
-            makeButton(getString(R.string.play_pause), Color.rgb(82, 105, 84), Color.WHITE) { togglePlayback() },
+            makeButton(getString(R.string.play_pause), Color.rgb(82, 105, 84), Color.WHITE) {
+                if (holdEnabled) toast(getString(R.string.hold_unlock_controls)) else togglePlayback()
+            },
             equalWeight()
         )
         column.addView(recordControls, fullWidth(58))
@@ -1580,13 +1584,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
-    private fun formatHardwareDb(value: Float): String {
-        return if (!value.isFinite() || value <= -1000f) {
-            "Unknown / Not reported by hardware"
-        } else {
-            String.format(Locale.US, "%.1f", value)
-        }
-    }
+    private fun formatHardwareDb(value: Float): String =
+        HardwareValueFormatter.formatDb(value)
 
     private fun showMicrophoneDiagnostics() {
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
@@ -1732,13 +1731,21 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         try { cameraProvider?.unbindAll() } catch (error: Exception) { Log.w("GHOST_HUNTER", "Camera stop warning", error) }
         imageCapture = null
         previousCameraLuma = null
+        latestProcessedCameraBitmap?.let { bitmap ->
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+        latestProcessedCameraBitmap = null
         if (::cameraPreview.isInitialized) cameraPreview.visibility = View.GONE
         if (::cameraToggleButton.isInitialized) cameraToggleButton.text = getString(R.string.camera_on)
         if (::cameraProcessedImage.isInitialized) {
-            cameraProcessedImage.setImageBitmap(null)
+            cameraProcessedImage.setImageDrawable(null)
+            cameraProcessedImage.setBackgroundColor(Color.BLACK)
             cameraProcessedImage.visibility = View.GONE
         }
-        if (::cameraStatusOverlay.isInitialized) cameraStatusOverlay.text = "CAMERA OFF • PRESS CAM ON"
+        if (::cameraStatusOverlay.isInitialized) {
+            cameraStatusOverlay.text = "CAMERA OFF • PRESS CAM ON"
+            cameraStatusOverlay.visibility = View.VISIBLE
+        }
         if (::cameraTelemetryLabel.isInitialized) cameraTelemetryLabel.text = "CAMERA OFF • Δ MAG / AUDIO / TIME STANDBY"
     }
 
@@ -2394,7 +2401,21 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             canvas.drawText(if (isRecording) "REC  ●" else if (isPlaying) "PLAY  ▶" else "STOP", dp(18).toFloat(), dp(25).toFloat(), smallPaint)
             canvas.drawText(if (holdEnabled) "HOLD ON" else "HOLD OFF", width * 0.36f, dp(25).toFloat(), smallPaint)
             val batteryText = if (batteryLevel >= 0) "BAT ${batteryLevel}%" else "BAT --"
-            canvas.drawText(batteryText, width - dp(72).toFloat(), dp(25).toFloat(), smallPaint)
+            canvas.drawText(batteryText, width - dp(84).toFloat(), dp(25).toFloat(), smallPaint)
+            val batterySegments = 4
+            val batteryLeft = width - dp(85).toFloat()
+            val batteryTop = dp(31).toFloat()
+            val batteryWidth = dp(58).toFloat()
+            val activeSegments = if (batteryLevel >= 0) {
+                kotlin.math.ceil(batteryLevel / 100f * batterySegments).toInt().coerceIn(0, batterySegments)
+            } else 0
+            for (segment in 0 until batterySegments) {
+                val left = batteryLeft + segment * (batteryWidth / batterySegments)
+                backgroundPaint.color = if (segment < activeSegments) {
+                    if (batteryLevel <= 15) Color.rgb(170, 45, 35) else Color.rgb(47, 75, 48)
+                } else Color.argb(55, 42, 57, 45)
+                canvas.drawRect(left, batteryTop, left + batteryWidth / batterySegments - dp(2), batteryTop + dp(5), backgroundPaint)
+            }
 
             textPaint.textSize = dp(47).toFloat()
             val seconds = elapsedMillis / 1000L
@@ -2477,7 +2498,7 @@ private class AudioPlaybackEnhancer(private val sampleRate: Int) {
  * Real usable bandwidth depends on the handset microphone, analog front end,
  * Android audio HAL and any hardware filtering.
  */
-private class WideSpectrumHeterodyne(
+internal class WideSpectrumHeterodyne(
     private val sampleRate: Int
 ) {
     private val splitAlpha = (1.0 - kotlin.math.exp(-2.0 * PI * 15500.0 / sampleRate)).toFloat()
@@ -2511,7 +2532,7 @@ private class WideSpectrumHeterodyne(
  * fast nonlinear AGC, hard gate and intentionally subtle analogue-like artifacts.
  * The weak one-pole roll-off leaves audible aliasing instead of using a steep AA filter.
  */
-private class Dr60Dsp(
+internal class Dr60Dsp(
     private val inputRate: Int,
     private val outputRate: Int,
     cutoffHz: Double = 2800.0
