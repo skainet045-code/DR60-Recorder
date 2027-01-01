@@ -23,6 +23,7 @@ import android.hardware.SensorManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
@@ -477,11 +478,11 @@ class MainActivity : Activity(), SensorEventListener {
         consecutiveMagneticHits = 0
         magneticGraph.clear()
         val magneticRegistered = magneticSensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_FASTEST)
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
         } ?: false
         magneticLabel.text = if (magneticRegistered) "MAGNETIC FIELD: waiting..." else "MAGNETOMETER: NOT AVAILABLE"
         accelerometerSensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
             motionLabel.text = "ACCELEROMETER: waiting..."
         } ?: run { motionLabel.text = "ACCELEROMETER: NOT AVAILABLE" }
         lightSensor?.let {
@@ -508,6 +509,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (!sensorScanActive) startSensorScan()
         if (!sensorScanActive || magneticSensor == null) {
             sensorEventLabel.text = "EVENT: magnetometer unavailable"
+            Toast.makeText(this, "Magnetometer is unavailable on this device", Toast.LENGTH_LONG).show()
             return
         }
         calibrationStartedAt = SystemClock.elapsedRealtime()
@@ -568,6 +570,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onSensorChanged(event: SensorEvent) {
         if (!sensorScanActive) return
+        try {
         when (event.sensor.type) {
             Sensor.TYPE_ROTATION_VECTOR -> {
                 // Cache the newest orientation only. Transform each fresh magnetic
@@ -576,6 +579,7 @@ class MainActivity : Activity(), SensorEventListener {
                 rotationMatrixReady = true
             }
             Sensor.TYPE_MAGNETIC_FIELD -> {
+                if (event.values.size < 3) return
                 latestDeviceMagnetic[0] = event.values[0]; latestDeviceMagnetic[1] = event.values[1]; latestDeviceMagnetic[2] = event.values[2]
                 val magnitude = kotlin.math.sqrt(event.values[0]*event.values[0] + event.values[1]*event.values[1] + event.values[2]*event.values[2])
                 magneticLabel.text = String.format(Locale.US, "MAG FIELD: %.1f µT  X %.1f Y %.1f Z %.1f", magnitude, event.values[0], event.values[1], event.values[2])
@@ -635,8 +639,12 @@ class MainActivity : Activity(), SensorEventListener {
                     }
                 } else { magneticBaselineLabel.text = "BASELINE: not calibrated" }
             }
-            Sensor.TYPE_ACCELEROMETER -> motionLabel.text = String.format(Locale.US, "ACCEL: X %.2f Y %.2f Z %.2f m/s²", event.values[0], event.values[1], event.values[2])
-            Sensor.TYPE_LIGHT -> lightLabel.text = String.format(Locale.US, "LIGHT: %.1f lux", event.values[0])
+            Sensor.TYPE_ACCELEROMETER -> if (event.values.size >= 3) motionLabel.text = String.format(Locale.US, "ACCEL: X %.2f Y %.2f Z %.2f m/s²", event.values[0], event.values[1], event.values[2])
+            Sensor.TYPE_LIGHT -> if (event.values.isNotEmpty()) lightLabel.text = String.format(Locale.US, "LIGHT: %.1f lux", event.values[0])
+        }
+        } catch (error: Exception) {
+            Log.e("GHOST_HUNTER", "Sensor callback failed", error)
+            if (::sensorEventLabel.isInitialized) sensorEventLabel.text = "SENSOR ERROR: ${error.javaClass.simpleName}"
         }
     }
 
@@ -699,7 +707,14 @@ class MainActivity : Activity(), SensorEventListener {
                 setStroke(dp(1), Color.argb(90, 20, 20, 20))
             }
             setPadding(dp(3), dp(4), dp(3), dp(4))
-            setOnClickListener { action() }
+            setOnClickListener {
+                try {
+                    action()
+                } catch (error: Exception) {
+                    Log.e("GHOST_HUNTER", "Button action failed: $label", error)
+                    Toast.makeText(context, "Operation failed: ${error.message ?: "sensor error"}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
