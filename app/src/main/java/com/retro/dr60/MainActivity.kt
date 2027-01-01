@@ -101,6 +101,7 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var sensorLogLabel: TextView
     private var previousMagnetic: FloatArray? = null
     private var lastMagneticEventAt = 0L
+    private var lastRadarBlipAt = 0L
     private var lastMagneticSampleAt = 0L
     private var magneticDataStale = false
     private var consecutiveMagneticHits = 0
@@ -230,7 +231,7 @@ class MainActivity : Activity(), SensorEventListener {
                 dp(16),
                 dp(12) + statusBarInset,
                 dp(16),
-                dp(22) + navigationBarInset
+                dp(42) + navigationBarInset
             )
             windowInsets
         }
@@ -694,6 +695,10 @@ class MainActivity : Activity(), SensorEventListener {
                         else -> String.format(Locale.US, "DIR: %.0f° %s • MONITORING", bearing, compassDirection(bearing))
                     }
                     val now = SystemClock.elapsedRealtime()
+                    if (active && deviation >= 5.0f && bearing != null && now - lastRadarBlipAt >= 900L) {
+                        radarView.addAnomaly(bearing, deviation, now)
+                        lastRadarBlipAt = now
+                    }
                     if (active && now - lastMagneticEventAt >= 3000L) {
                         sensorEventLabel.text = String.format(Locale.US, "FIELD CHANGE: %.2f µT", deviation)
                         addSensorLog(String.format(Locale.US, "Magnitude change %.2f µT", deviation))
@@ -1901,12 +1906,13 @@ internal object SonarRadarMath {
         return ((angle % 360f) + 360f) % 360f
     }
 
+    fun angularDistance(first: Float, second: Float): Float {
+        val difference = abs(normalizeBearing(first) - normalizeBearing(second))
+        return min(difference, 360f - difference)
+    }
+
     fun isSweepOverBlip(sweepAngle: Float, bearing: Float, tolerance: Float): Boolean {
-        val sweep = normalizeBearing(sweepAngle)
-        val target = normalizeBearing(bearing)
-        val difference = abs(sweep - target)
-        val shortestDistance = min(difference, 360f - difference)
-        return shortestDistance <= tolerance.coerceAtLeast(0f)
+        return angularDistance(sweepAngle, bearing) <= tolerance.coerceAtLeast(0f)
     }
 
     fun radiusForStrength(strength: Float, radius: Float): Float {
@@ -1916,83 +1922,223 @@ internal object SonarRadarMath {
 }
 
 private class MagneticRadarView(context: android.content.Context) : View(context) {
-    private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(75, 150, 91); style = Paint.Style.STROKE; strokeWidth = 1.2f }
-    private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(151, 232, 160); textSize = 11f * resources.displayMetrics.scaledDensity; typeface = Typeface.MONOSPACE }
-    private val blip = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 180, 65); style = Paint.Style.FILL }
-    private val arrowLine = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(255, 190, 75)
-        style = Paint.Style.STROKE
-        strokeWidth = 3.2f * resources.displayMetrics.density
-        strokeCap = Paint.Cap.ROUND
-    }
-    private val arrowHead = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(255, 190, 75)
-        style = Paint.Style.FILL
-    }
+    private data class AnomalyBlip(
+        val bearing: Float,
+        val strength: Float,
+        val createdAt: Long
+    )
+
+    private val density = resources.displayMetrics.density
+    private val sweepStartedAt = SystemClock.elapsedRealtime()
+    private val blips = ArrayList<AnomalyBlip>(8)
     private var deltaX = 0f
     private var deltaY = 0f
     private var strength = 0f
     private var hasReading = false
-    private val density = resources.displayMetrics.density
+
+    private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(52, 116, 72)
+        style = Paint.Style.STROKE
+        strokeWidth = 1.15f * density
+    }
+    private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(151, 232, 160)
+        textSize = 10f * resources.displayMetrics.scaledDensity
+        typeface = Typeface.MONOSPACE
+    }
+    private val trailPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val sweepGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(105, 76, 255, 126)
+        style = Paint.Style.STROKE
+        strokeWidth = 6f * density
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val sweepBeamPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(166, 255, 184)
+        style = Paint.Style.STROKE
+        strokeWidth = 1.8f * density
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val centerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(102, 255, 145)
+        style = Paint.Style.FILL
+    }
+    private val redGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val redRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.RED
+        style = Paint.Style.STROKE
+        strokeWidth = 1.3f * density
+    }
+    private val redCorePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(255, 62, 62)
+        style = Paint.Style.FILL
+    }
+
     fun setDetection(x: Float, y: Float, value: Float) {
         deltaX = x
         deltaY = y
         strength = value.coerceAtLeast(0f)
         hasReading = true
-        invalidate()
+        postInvalidateOnAnimation()
     }
+
+    fun addAnomaly(bearing: Float, value: Float, now: Long) {
+        blips.add(
+            AnomalyBlip(
+                SonarRadarMath.normalizeBearing(bearing),
+                value.coerceAtLeast(0f),
+                now
+            )
+        )
+        while (blips.size > 8) blips.removeAt(0)
+        postInvalidateOnAnimation()
+    }
+
     fun clearDetection() {
         deltaX = 0f
         deltaY = 0f
         strength = 0f
         hasReading = false
+        blips.clear()
         invalidate()
     }
+
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        canvas.drawColor(Color.rgb(7, 22, 13))
+        val now = SystemClock.elapsedRealtime()
+        val blipLifetimeMs = 4500L
+        val iterator = blips.iterator()
+        while (iterator.hasNext()) {
+            if (now - iterator.next().createdAt >= blipLifetimeMs) iterator.remove()
+        }
+
+        canvas.drawColor(Color.rgb(4, 19, 11))
         val cx = width / 2f
         val cy = height / 2f
         val radius = min(width * 0.39f, height * 0.39f)
-        for (r in 1..3) canvas.drawCircle(cx, cy, radius * r / 3f, grid)
-        canvas.drawLine(cx-radius, cy, cx+radius, cy, grid)
-        canvas.drawLine(cx, cy-radius, cx, cy+radius, grid)
-        canvas.drawText("N", cx-4f, cy-radius-7f, text)
-        canvas.drawText("S", cx-4f, cy+radius+18f, text)
-        canvas.drawText("W", cx-radius-18f, cy+4f, text)
-        canvas.drawText("E", cx+radius+8f, cy+4f, text)
+        if (radius <= 0f) return
+
+        val circle = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
+        for (ring in 1..4) {
+            canvas.drawCircle(cx, cy, radius * ring / 4f, gridPaint)
+        }
+        canvas.drawLine(cx - radius, cy, cx + radius, cy, gridPaint)
+        canvas.drawLine(cx, cy - radius, cx, cy + radius, gridPaint)
+        canvas.drawText("N", cx - 3.5f * density, cy - radius - 7f * density, textPaint)
+        canvas.drawText("S", cx - 3.5f * density, cy + radius + 15f * density, textPaint)
+        canvas.drawText("W", cx - radius - 16f * density, cy + 4f * density, textPaint)
+        canvas.drawText("E", cx + radius + 7f * density, cy + 4f * density, textPaint)
+
+        val sweepBearing = ((now - sweepStartedAt) % 3000L).toFloat() / 3000f * 360f
+        drawSweepTrail(canvas, cx, cy, radius, circle, sweepBearing)
+
+        blips.forEach { contact ->
+            val age = (now - contact.createdAt).coerceAtLeast(0L)
+            val fade = (1f - age.toFloat() / blipLifetimeMs.toFloat()).coerceIn(0f, 1f)
+            val distance = SonarRadarMath.radiusForStrength(contact.strength, radius)
+            val bearingRadians = Math.toRadians(contact.bearing.toDouble())
+            val x = cx + kotlin.math.sin(bearingRadians).toFloat() * distance
+            val y = cy - kotlin.math.cos(bearingRadians).toFloat() * distance
+
+            val angularGap = SonarRadarMath.angularDistance(sweepBearing, contact.bearing)
+            val sweepFlash = (1f - angularGap / 8f).coerceIn(0f, 1f)
+            val alpha = (255f * fade * (0.34f + 0.66f * sweepFlash)).toInt().coerceIn(0, 255)
+            val contactRadius = (3.8f + (contact.strength / 25f).coerceIn(0f, 1f) * 2.2f) * density
+            val haloRadius = (12f + (contact.strength / 25f).coerceIn(0f, 1f) * 5f + sweepFlash * 8f) * density
+
+            redGlowPaint.shader = android.graphics.RadialGradient(
+                x,
+                y,
+                haloRadius,
+                intArrayOf(
+                    Color.argb((alpha * 0.92f).toInt(), 255, 45, 45),
+                    Color.argb((alpha * 0.48f).toInt(), 255, 22, 30),
+                    Color.TRANSPARENT
+                ),
+                floatArrayOf(0f, 0.42f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            canvas.drawCircle(x, y, haloRadius, redGlowPaint)
+            redGlowPaint.shader = null
+
+            redRingPaint.color = Color.argb(alpha, 255, 82, 82)
+            canvas.drawCircle(x, y, contactRadius + (2f + sweepFlash * 2.5f) * density, redRingPaint)
+            redCorePaint.color = Color.argb(alpha, 255, 46 + (sweepFlash * 25f).toInt(), 46)
+            canvas.drawCircle(x, y, contactRadius + sweepFlash * 1.5f * density, redCorePaint)
+            if (sweepFlash > 0.55f) {
+                centerPaint.color = Color.argb((alpha * sweepFlash).toInt(), 255, 225, 205)
+                canvas.drawCircle(x, y, 1.5f * density, centerPaint)
+                centerPaint.color = Color.rgb(102, 255, 145)
+            }
+        }
+
+        drawSweepBeam(canvas, cx, cy, radius, sweepBearing)
+        canvas.drawCircle(cx, cy, 3.2f * density, centerPaint)
+
         if (!hasReading) {
-            canvas.drawText("NO LIVE READING", cx-48f, cy+5f, text)
-            return
+            textPaint.color = Color.rgb(113, 172, 124)
+            textPaint.textSize = 9f * resources.displayMetrics.scaledDensity
+            canvas.drawText("NO LIVE READING", cx - 43f * density, cy + 5f * density, textPaint)
+            textPaint.color = Color.rgb(151, 232, 160)
+            textPaint.textSize = 10f * resources.displayMetrics.scaledDensity
         }
-        // Scale horizontal vector displacement to the radar and clamp it inside
-        // the outer ring. Screen Y is inverted relative to north-positive Y.
-        val scale = radius * 0.78f / 4.5f
-        var offsetX = deltaX * scale
-        var offsetY = -deltaY * scale
-        val distance = kotlin.math.sqrt(offsetX * offsetX + offsetY * offsetY)
-        val maxDistance = radius * 0.88f
-        if (distance > maxDistance && distance > 0f) {
-            val factor = maxDistance / distance
-            offsetX *= factor
-            offsetY *= factor
+
+        val contactText = "CONTACTS " + blips.size
+        canvas.drawText(contactText, cx - 50f * density, cy + radius * 0.73f, textPaint)
+        canvas.drawText(
+            String.format(Locale.US, "DELTA %.2f µT", strength),
+            cx - 43f * density,
+            cy + radius * 0.88f,
+            textPaint
+        )
+
+        if (isAttachedToWindow) postInvalidateOnAnimation()
+    }
+
+    private fun drawSweepTrail(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        radius: Float,
+        circle: RectF,
+        sweepBearing: Float
+    ) {
+        val tailDegrees = 44f
+        val slices = 22
+        val sliceDegrees = tailDegrees / slices
+        for (index in 0 until slices) {
+            val progress = (index + 1f) / slices
+            val alpha = (5f + 78f * progress * progress).toInt()
+            trailPaint.color = Color.argb(alpha, 42, 255, 112)
+
+            val startCanvasAngle = sweepBearing - 90f - tailDegrees + index * sliceDegrees
+            val path = android.graphics.Path().apply {
+                moveTo(cx, cy)
+                val startRadians = Math.toRadians(startCanvasAngle.toDouble())
+                lineTo(
+                    cx + kotlin.math.cos(startRadians).toFloat() * radius,
+                    cy + kotlin.math.sin(startRadians).toFloat() * radius
+                )
+                arcTo(circle, startCanvasAngle, sliceDegrees + 0.25f, false)
+                close()
+            }
+            canvas.drawPath(path, trailPaint)
         }
-        val x = cx + offsetX
-        val y = cy + offsetY
-        canvas.drawLine(cx, cy, x, y, arrowLine)
-        canvas.drawCircle(cx, cy, 3.5f * density, grid)
-        canvas.drawCircle(x, y, (5f + (strength / 4.5f).coerceIn(0f, 2f)) * density, blip)
-        val bearing = if (strength >= 0.15f) {
-            ((Math.toDegrees(kotlin.math.atan2(deltaX.toDouble(), deltaY.toDouble())) + 360.0) % 360.0).toFloat()
-        } else null
-        val directionText = bearing?.let {
-            val names = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
-            names[((it + 22.5f) / 45f).toInt() % 8]
-        } ?: "--"
-        canvas.drawText(String.format(Locale.US, "AZ %.0f° %s", bearing ?: 0f, directionText), cx - 43f * density, cy + radius * 0.72f, text)
-        canvas.drawText(String.format(Locale.US, "Δ %.2f µT", strength), cx - 34f * density, cy + radius * 0.86f, text)
+    }
+
+    private fun drawSweepBeam(canvas: Canvas, cx: Float, cy: Float, radius: Float, sweepBearing: Float) {
+        val canvasAngle = Math.toRadians((sweepBearing - 90f).toDouble())
+        val endX = cx + kotlin.math.cos(canvasAngle).toFloat() * radius
+        val endY = cy + kotlin.math.sin(canvasAngle).toFloat() * radius
+        canvas.drawLine(cx, cy, endX, endY, sweepGlowPaint)
+        canvas.drawLine(cx, cy, endX, endY, sweepBeamPaint)
     }
 }
+
 private class MagneticGraphView(context: android.content.Context) : View(context) {
     private val values = ArrayList<Float>()
     private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
