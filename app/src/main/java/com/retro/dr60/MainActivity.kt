@@ -76,6 +76,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         RAW("RAW"), LOW_LIGHT("IR / LOW-LIGHT BOOST"), MOTION("MOTION / LIGHT DIFF")
     }
 
+    private enum class PlaybackEnhancement(val label: String) {
+        NORMAL("NORMAL"), VOICE("VOICE"), DETAIL("DETAIL")
+    }
+
     private enum class RecordMode(val sampleRate: Int, val label: String) {
         SP(6000, "SP"),
         LP(4000, "LP"),
@@ -89,6 +93,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private val ui = Handler(Looper.getMainLooper())
     private var mode = RecordMode.SP
+    private var playbackEnhancement = PlaybackEnhancement.NORMAL
+    private lateinit var evpFilterButton: Button
     private var folder = "A"
     private var selectedFile: File? = null
 
@@ -388,6 +394,33 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             equalWeight()
         )
         column.addView(recordControls, fullWidth(58))
+
+        evpFilterButton = makeButton("EVP FILTER: NORMAL", Color.rgb(65, 91, 73), Color.WHITE) {
+            if (playbackThread?.isAlive == true) {
+                toast("Остановите воспроизведение перед сменой фильтра")
+            } else {
+                playbackEnhancement = when (playbackEnhancement) {
+                    PlaybackEnhancement.NORMAL -> PlaybackEnhancement.VOICE
+                    PlaybackEnhancement.VOICE -> PlaybackEnhancement.DETAIL
+                    PlaybackEnhancement.DETAIL -> PlaybackEnhancement.NORMAL
+                }
+                evpFilterButton.text = "EVP FILTER: ${playbackEnhancement.label}"
+                toast(when (playbackEnhancement) {
+                    PlaybackEnhancement.NORMAL -> "Исходное звучание без фильтра"
+                    PlaybackEnhancement.VOICE -> "VOICE: полоса речи + мягкая нормализация"
+                    PlaybackEnhancement.DETAIL -> "DETAIL: подчёркнуты средние и высокие частоты"
+                })
+            }
+        }
+        column.addView(evpFilterButton, fullWidth(48))
+        val audioNote = TextView(this).apply {
+            text = "EVP FILTER affects playback only. Original recordings stay unchanged. Use headphones and compare NORMAL / VOICE / DETAIL; filtering can reveal details but cannot prove a sound is a voice."
+            textSize = 9f
+            setTextColor(Color.rgb(155, 164, 158))
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(3), dp(4), dp(8))
+        }
+        column.addView(audioNote, fullWidth(42))
 
         val navigation = horizontalRow()
         navigation.addView(
@@ -1603,6 +1636,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     toast("PLAY — " + file.name)
                 }
 
+                val enhancer = AudioPlaybackEnhancer(decoded.sampleRate)
+                val selectedEnhancement = playbackEnhancement.ordinal
                 var position = 0
                 while (!playbackStopRequested && position < decoded.samples.size) {
                     val seek = pendingSeekSample
@@ -1618,10 +1653,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                         continue
                     }
                     val count = min(1024, decoded.samples.size - position)
+                    val playbackChunk = enhancer.process(decoded.samples, position, count, selectedEnhancement)
                     val written = track.write(
-                        decoded.samples,
-                        position,
-                        count,
+                        playbackChunk,
+                        0,
+                        playbackChunk.size,
                         AudioTrack.WRITE_BLOCKING
                     )
                     if (written < 0) throw IllegalStateException("AudioTrack write error " + written)
@@ -1752,6 +1788,41 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             }
             backgroundPaint.color = Color.TRANSPARENT
         }
+    }
+}
+
+/**
+ * Playback-only EVP filters. Source WAV/ADPCM recordings are never modified.
+ * NORMAL passes samples through; VOICE and DETAIL use gentle band-pass filtering
+ * with bounded gain compensation to make quiet details easier to audition.
+ */
+private class AudioPlaybackEnhancer(private val sampleRate: Int) {
+    private var lowState = 0f
+    private var highState = 0f
+    private var envelope = 450f
+    private var gain = 1f
+
+    fun process(source: ShortArray, offset: Int, count: Int, mode: Int): ShortArray {
+        if (mode == 0) return source.copyOfRange(offset, offset + count)
+        val output = ShortArray(count)
+        val lowCut = if (mode == 1) 180.0 else 700.0
+        val highCut = min(if (mode == 1) 3000.0 else 7200.0, sampleRate * 0.44)
+        val lowAlpha = (1.0 - kotlin.math.exp(-2.0 * PI * lowCut / sampleRate)).toFloat()
+        val highAlpha = (1.0 - kotlin.math.exp(-2.0 * PI * highCut / sampleRate)).toFloat()
+        for (i in 0 until count) {
+            val input = source[offset + i].toFloat()
+            lowState += lowAlpha * (input - lowState)
+            highState += highAlpha * (input - highState)
+            val band = (highState - lowState) * if (mode == 1) 1.65f else 1.9f
+            val magnitude = abs(band)
+            envelope += (magnitude - envelope) * if (magnitude > envelope) 0.08f else 0.012f
+            val targetGain = (5200f / max(90f, envelope)).coerceIn(0.8f, 4.5f)
+            gain += (targetGain - gain) * if (targetGain > gain) 0.025f else 0.008f
+            val amplified = band * gain
+            val limited = amplified / (1f + abs(amplified) / 26000f)
+            output[i] = limited.coerceIn(-32768f, 32767f).toInt().toShort()
+        }
+        return output
     }
 }
 
