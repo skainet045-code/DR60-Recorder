@@ -408,9 +408,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                         lcd.modeLabel = mode.label
                         toast(
                             when (mode) {
-                                RecordMode.SP -> "SP — 6000 Hz"
-                                RecordMode.LP -> "LP — 4000 Hz"
-                                RecordMode.WIDE -> "WIDE — 24000 Hz WAV, 48000 Hz capture"
+                                RecordMode.SP -> getString(R.string.mode_sp_selected)
+                                RecordMode.LP -> getString(R.string.mode_lp_selected)
+                                RecordMode.WIDE -> getString(R.string.mode_wide_selected)
                             }
                         )
                         buildInterfaceModeRefresh()
@@ -449,7 +449,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     PlaybackEnhancement.VOICE -> PlaybackEnhancement.DETAIL
                     PlaybackEnhancement.DETAIL -> PlaybackEnhancement.NORMAL
                 }
-                evpFilterButton.text = "EVP FILTER: ${playbackEnhancement.label}"
+                evpFilterButton.text = getString(R.string.evp_filter_label, playbackEnhancement.label)
                 toast(when (playbackEnhancement) {
                     PlaybackEnhancement.NORMAL -> getString(R.string.filter_normal_toast)
                     PlaybackEnhancement.VOICE -> getString(R.string.filter_voice_toast)
@@ -460,13 +460,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(evpFilterButton, fullWidth(48))
         autoCaptureButton = makeButton(getString(R.string.evp_auto_capture_off), Color.rgb(65, 82, 70), Color.WHITE) {
             autoCaptureEnabled = !autoCaptureEnabled
-            autoCaptureButton.text = "EVP AUTO CAPTURE: " + if (autoCaptureEnabled) "ON" else "OFF"
-            autoCaptureStatus.text = if (autoCaptureEnabled) "AUTO CAPTURE ARMED • waiting for sudden audio changes" else "AUTO CAPTURE DISABLED"
+            autoCaptureButton.text = getString(R.string.evp_auto_capture_state, if (autoCaptureEnabled) "ON" else "OFF")
+            autoCaptureStatus.text = getString(if (autoCaptureEnabled) R.string.auto_capture_armed else R.string.auto_capture_disabled_status)
             toast(getString(if (autoCaptureEnabled) R.string.auto_capture_enabled else R.string.auto_capture_disabled))
         }
         column.addView(autoCaptureButton, fullWidth(46))
         autoCaptureStatus = TextView(this).apply {
-            text = "AUTO CAPTURE DISABLED"
+            text = getString(R.string.auto_capture_disabled_status)
             textSize = 9f
             setTextColor(Color.rgb(155, 164, 158))
             typeface = Typeface.MONOSPACE
@@ -730,7 +730,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(note, fullWidth(48))
 
         val serviceDiagnostics = makeButton(
-            "MIC DIAGNOSTICS",
+            getString(R.string.mic_diagnostics),
             Color.rgb(63, 72, 66),
             Color.rgb(205, 215, 205)
         ) {
@@ -1470,7 +1470,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 Log.e("GHOST_HUNTER", "Camera start failed", error)
                 runOnUiThread {
                     cameraEnabled = false
-                    cameraToggleButton.text = "CAM ON"
+                    cameraToggleButton.text = getString(R.string.camera_on)
                     cameraStatusOverlay.text = "CAMERA ERROR • TRY AGAIN"
                     cameraPreview.visibility = View.GONE
                     cameraProcessedImage.visibility = View.GONE
@@ -1487,7 +1487,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         imageCapture = null
         previousCameraLuma = null
         if (::cameraPreview.isInitialized) cameraPreview.visibility = View.GONE
-        if (::cameraToggleButton.isInitialized) cameraToggleButton.text = "CAM ON"
+        if (::cameraToggleButton.isInitialized) cameraToggleButton.text = getString(R.string.camera_on)
         if (::cameraProcessedImage.isInitialized) {
             cameraProcessedImage.setImageBitmap(null)
             cameraProcessedImage.visibility = View.GONE
@@ -1889,13 +1889,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     playbackTrack?.pause()
                 } catch (_: Exception) {
                 }
-                toast("PAUSE")
+                toast(getString(R.string.pause))
             } else {
                 try {
                     playbackTrack?.play()
                 } catch (_: Exception) {
                 }
-                toast("PLAY")
+                toast(getString(R.string.play))
             }
             return
         }
