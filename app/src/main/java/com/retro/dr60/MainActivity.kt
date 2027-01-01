@@ -1020,25 +1020,18 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun rootFolder(): File = File(filesDir, "DR60")
 
-    private fun folderDirectory(): File = File(rootFolder(), folder).apply {
-        if (!exists()) mkdirs()
-    }
+    private val recordingFileStore by lazy { RecordingFileStore(rootFolder()) }
 
-    private fun filesInFolder(): List<File> {
-        return folderDirectory().listFiles()
-            ?.filter { it.isFile && it.extension.equals("wav", true) }
-            ?.sortedBy { fileNumber(it.name) }
-            ?: emptyList()
-    }
+    private fun folderDirectory(): File = recordingFileStore.folderDirectory(folder)
+
+    private fun filesInFolder(): List<File> = recordingFileStore.filesInFolder(folder)
 
     private fun fileNumber(name: String): Int {
         return Regex("_(\\d+)").find(name)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
     }
 
-    private fun newRecordingFile(): File {
-        val next = (filesInFolder().maxOfOrNull { fileNumber(it.name) } ?: 0) + 1
-        return File(folderDirectory(), "DR60_" + String.format(Locale.US, "%03d", next) + ".wav")
-    }
+    private fun newRecordingFile(folderName: String = folder): File =
+        recordingFileStore.createNextFile(folderName)
 
     private fun refreshFiles() {
         if (!::filesContainer.isInitialized) return
@@ -2114,7 +2107,7 @@ private class Dr60Dsp(
  * RIFF/WAVE writer using Microsoft IMA ADPCM (format tag 0x0011), mono blocks.
  * Each block carries one 16-bit predictor, one step-index byte and 256 4-bit deltas.
  */
-private class ImaAdpcmWaveWriter(
+internal class ImaAdpcmWaveWriter(
     private val file: File,
     private val sampleRate: Int
 ) {
@@ -2250,7 +2243,7 @@ private data class EncodedNibble(
     val index: Int
 )
 
-private data class ImaDecodedAudio(
+internal data class ImaDecodedAudio(
     val sampleRate: Int,
     val samples: ShortArray
 )
@@ -2312,7 +2305,7 @@ private object ImaAdpcmCodec {
     }
 }
 
-private object ImaAdpcmWaveReader {
+internal object ImaAdpcmWaveReader {
     fun decode(file: File): ImaDecodedAudio {
         RandomAccessFile(file, "r").use { raf ->
             if (readFourCc(raf) != "RIFF") throw IllegalArgumentException("Not a RIFF file")
