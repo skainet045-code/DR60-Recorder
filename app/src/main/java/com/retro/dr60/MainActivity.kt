@@ -145,6 +145,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var cameraStatusOverlay: TextView
     private lateinit var cameraToggleButton: Button
     private var latestMagneticDeviation = 0f
+    private var currentUiPage = 0
+    private lateinit var uiPages: List<ScrollView>
+    private lateinit var pageDots: TextView
 
     private lateinit var sensorManager: SensorManager
     private var sensorScanActive = false
@@ -592,7 +595,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(sensorNote, fullWidth(68))
 
 
-        column.addView(caption(getString(R.string.camera_panel)), fullWidth(30))
+        val cameraPageStart = caption(getString(R.string.camera_panel))
+        column.addView(cameraPageStart, fullWidth(30))
         val cameraPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -674,7 +678,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         cameraPanel.addView(cameraNote, fullWidth(42))
         column.addView(cameraPanel, fullWidth(0))
 
-        val playbackHeader = horizontalRow()
+        val playbackPageStart = horizontalRow()
+        val playbackHeader = playbackPageStart
         playbackHeader.addView(caption(getString(R.string.playback_position)), LinearLayout.LayoutParams(0, dp(38), 1f))
         playbackTimeLabel = TextView(this).apply {
             text = "00:00 / --:--"
@@ -762,8 +767,179 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(serviceDiagnostics, serviceParams)
 
-        setContentView(page)
-        ViewCompat.requestApplyInsets(page)
+        // Split the existing controls into three independent, vertically scrollable pages.
+        // Keep the existing views and listeners intact; only their containers change.
+        val originalChildren = (0 until column.childCount).map { column.getChildAt(it) }
+        val pageColumns = List(3) {
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(16), dp(12), dp(16), dp(40))
+            }
+        }
+        pageColumns[1].addView(pageHeading("MAGNETIC SONAR", "REAL SENSOR SCANNER"))
+        pageColumns[2].addView(pageHeading("CAMERA SYSTEM", "RAW • LOW-LIGHT • MOTION"))
+
+        var destinationPage = 0
+        originalChildren.forEach { child ->
+            when (child) {
+                scannerTitle -> destinationPage = 1
+                cameraPageStart -> destinationPage = 2
+                playbackPageStart -> destinationPage = 0
+            }
+            column.removeView(child)
+            pageColumns[destinationPage].addView(child)
+        }
+
+        val pageScrolls = pageColumns.map { pageColumn ->
+            ScrollView(this).apply {
+                setBackgroundColor(Color.rgb(48, 51, 54))
+                isFillViewport = true
+                isVerticalScrollBarEnabled = false
+                addView(pageColumn)
+                ViewCompat.setOnApplyWindowInsetsListener(this) { _, windowInsets ->
+                    val statusBarInset = windowInsets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+                    val navigationBarInset = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+                    pageColumn.setPadding(
+                        dp(16),
+                        dp(12) + statusBarInset,
+                        dp(16),
+                        dp(40) + navigationBarInset
+                    )
+                    windowInsets
+                }
+            }
+        }
+        uiPages = pageScrolls
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(48, 51, 54))
+        }
+        val swipeHost = SwipeHost(this) { delta ->
+            showUiPage(currentUiPage + delta)
+        }
+        val pageFrame = FrameLayout(this)
+        pageScrolls.forEachIndexed { index, scroll ->
+            pageFrame.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+            scroll.visibility = if (index == currentUiPage) View.VISIBLE else View.GONE
+        }
+        swipeHost.addView(pageFrame, FrameLayout.LayoutParams(-1, -1))
+        root.addView(swipeHost, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val pageNavigation = horizontalRow()
+        val pageNames = listOf("1  EVP", "2  SONAR", "3  CAMERA")
+        pageNames.forEachIndexed { index, label ->
+            pageNavigation.addView(
+                makeButton(label, Color.rgb(55, 86, 63), Color.rgb(205, 235, 205)) {
+                    showUiPage(index)
+                },
+                equalWeight()
+            )
+        }
+        pageDots = TextView(this).apply {
+            textSize = 10f
+            letterSpacing = 0.18f
+            gravity = Gravity.CENTER
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.rgb(184, 255, 142))
+            setPadding(0, dp(2), 0, dp(5))
+        }
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(3), dp(12), dp(4))
+            setBackgroundColor(Color.rgb(35, 40, 38))
+            addView(pageNavigation, fullWidth(43))
+            addView(pageDots, fullWidth(18))
+        }
+        root.addView(footer, LinearLayout.LayoutParams(-1, -2))
+
+        setContentView(root)
+        ViewCompat.requestApplyInsets(root)
+        showUiPage(currentUiPage)
+    }
+
+    private fun pageHeading(title: String, subtitle: String): View {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(10))
+            addView(TextView(this@MainActivity).apply {
+                text = title
+                textSize = 21f
+                letterSpacing = 0.12f
+                gravity = Gravity.CENTER
+                typeface = Typeface.create("monospace", Typeface.BOLD)
+                setTextColor(Color.rgb(184, 255, 142))
+            }, fullWidth(36))
+            addView(TextView(this@MainActivity).apply {
+                text = subtitle
+                textSize = 9f
+                letterSpacing = 0.12f
+                gravity = Gravity.CENTER
+                typeface = Typeface.MONOSPACE
+                setTextColor(Color.rgb(155, 190, 160))
+            }, fullWidth(22))
+        }
+    }
+
+    private fun showUiPage(index: Int) {
+        if (!::uiPages.isInitialized || !::pageDots.isInitialized) return
+        currentUiPage = index.coerceIn(0, uiPages.lastIndex)
+        uiPages.forEachIndexed { pageIndex, page ->
+            page.visibility = if (pageIndex == currentUiPage) View.VISIBLE else View.GONE
+        }
+        pageDots.text = when (currentUiPage) {
+            0 -> "●  ○  ○     SWIPE LEFT / RIGHT"
+            1 -> "○  ●  ○     SWIPE LEFT / RIGHT"
+            else -> "○  ○  ●     SWIPE LEFT / RIGHT"
+        }
+    }
+
+    private inner class SwipeHost(
+        context: android.content.Context,
+        private val onSwipe: (Int) -> Unit
+    ) : FrameLayout(context) {
+        private var downX = 0f
+        private var downY = 0f
+        private var swipeDetected = false
+
+        override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    swipeDetected = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (kotlin.math.abs(dx) > dp(14) && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.25f) {
+                        swipeDetected = true
+                        return true
+                    }
+                }
+            }
+            return super.onInterceptTouchEvent(event)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_UP -> {
+                    if (swipeDetected) {
+                        val dx = event.x - downX
+                        if (kotlin.math.abs(dx) > dp(55)) onSwipe(if (dx < 0f) 1 else -1)
+                    }
+                    swipeDetected = false
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    swipeDetected = false
+                    return true
+                }
+            }
+            return swipeDetected || super.onTouchEvent(event)
+        }
     }
 
     private fun buildInterfaceModeRefresh() {
