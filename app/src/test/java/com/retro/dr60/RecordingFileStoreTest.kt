@@ -9,6 +9,7 @@ import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 
+// Regression coverage for per-folder and concurrent filename reservation.
 class RecordingFileStoreTest {
     @Test
     fun foldersHaveIndependentSequencesAndNeverOverwrite() {
