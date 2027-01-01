@@ -107,10 +107,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var autoCaptureButton: Button
     private lateinit var autoCaptureStatus: TextView
     private var folder = "A"
+    private val selectedByFolder = mutableMapOf<String, File>()
     private val selectedRecordingState = MutableStateFlow<File?>(null)
     private var selectedFile: File?
         get() = selectedRecordingState.value
-        set(value) { selectedRecordingState.value = value }
+        set(value) {
+            selectedRecordingState.value = value
+            if (value == null) selectedByFolder.remove(folder)
+            else selectedByFolder[folder] = value
+        }
     private var currentToast: Toast? = null
     private var holdEnabled = false
     private var batteryLevel = -1
@@ -393,7 +398,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 } else {
                     stopPlayback()
                     folder = name
-                    selectedFile = null
+                    selectedFile = selectedByFolder[name]?.takeIf { it.exists() }
                     resetPlaybackSelectionState()
                     refreshFiles()
                 }
