@@ -666,7 +666,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             } else requestCameraPermissionAndStart()
         }
         cameraActions.addView(cameraToggleButton, equalWeight())
-        cameraActions.addView(makeButton(getString(R.string.snapshot), Color.rgb(94, 91, 52), Color.WHITE) {
+        cameraActions.addView(makeButton("SAVE ORIGINAL", Color.rgb(94, 91, 52), Color.WHITE) {
             captureCameraSnapshot()
         }, equalWeight())
         cameraPanel.addView(cameraActions, fullWidth(48))
@@ -1841,8 +1841,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(java.util.Date())
         val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(java.util.Date())
         val metadata = String.format(Locale.US,
-            "GHOST HUNTER SNAPSHOT\nTime: %s\nMagnetic deviation: %.2f µT\nAudio input level: %d%%\nCamera mode: %s\nSoftware enhancement of visible camera data; not thermal imaging.",
-            time, latestMagneticDeviation, (inputLevel * 100f).toInt().coerceIn(0, 100), cameraMode.label)
+            "GHOST HUNTER ORIGINAL PHOTO\nTime: %s\nMagnetic deviation: %.2f µT\nAudio input level: %d%%\nSaved directly from the camera as an original JPEG. No app camera filter or visual mode was applied.",
+            time, latestMagneticDeviation, (inputLevel * 100f).toInt().coerceIn(0, 100))
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "GHOST_HUNTER_$stamp.jpg")
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
