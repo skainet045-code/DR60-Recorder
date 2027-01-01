@@ -1266,24 +1266,6 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
-    private fun resetPlaybackSelectionState() {
-        recordedMillis = 0L
-        playbackPosition = 0
-        playbackSampleCount = 0
-        playbackData = null
-        pendingSeekSample = -1
-        playbackRate = mode.sampleRate
-        playbackPaused = false
-        if (::seekBar.isInitialized) seekBar.progress = 0
-        if (::playbackTimeLabel.isInitialized) playbackTimeLabel.text = "00:00 / --:--"
-        if (::lcd.isInitialized) {
-            lcd.elapsedMillis = 0L
-            lcd.fileNumber = selectedFile?.let { fileNumber(it.name) } ?: 0
-            lcd.isPlaying = false
-            lcd.invalidate()
-        }
-    }
-
     private fun updateSelectedLabel() {
         if (!::selectedLabel.isInitialized) return
         selectedLabel.text = selectedFile?.let {
