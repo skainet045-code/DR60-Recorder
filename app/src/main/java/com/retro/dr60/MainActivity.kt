@@ -998,12 +998,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun startSensorScan() {
         if (sensorScanActive) {
-            sensorStatusLabel.text = "SCANNER ALREADY RUNNING"
-            sensorEventLabel.text = "EVENT: scanner is active"
+            sensorStatusLabel.text = getString(R.string.scanner_already_running)
+            sensorEventLabel.text = getString(R.string.scan_active_event)
             return
         }
         sensorScanActive = true
-        if (::radarView.isInitialized) radarView.setScanning(true)
+        if (::radarView.isInitialized) {
+            radarView.clearDetection()
+            radarView.setScanning(true)
+        }
         lastMagneticSampleAt = 0L
         sensorScanStartedAt = SystemClock.elapsedRealtime()
         magneticDataStale = false
@@ -1040,15 +1043,16 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         rotationMatrixReady = false
         filteredEarthFieldReady = false
         sensorStatusLabel.text = if (magneticRegistered) {
-            if (rotationRegistered) "SCANNING • MAG + COMPASS" else "SCANNING • MAG ONLY"
-        } else "ERROR: NO MAGNETOMETER"
-        sensorEventLabel.text = if (magneticRegistered) "EVENT: waiting for first live sample" else "EVENT: this device has no magnetometer"
+            getString(if (rotationRegistered) R.string.scanner_running_compass else R.string.scanner_running_mag_only)
+        } else getString(R.string.scanner_no_magnetometer)
+        sensorEventLabel.text = if (magneticRegistered) getString(R.string.scan_waiting_live_event) else getString(R.string.scanner_unavailable_event)
         radarDirectionLabel.text = "DIRECTION: WAITING FOR LIVE DATA"
         magneticBaselineLabel.text = if (magneticRegistered) "BASELINE: live seed; calibrate for 20s average" else "BASELINE: unavailable"
         addSensorLog(getString(if (magneticRegistered) R.string.log_scan_started else R.string.log_scan_failed))
         if (!magneticRegistered) {
             sensorManager.unregisterListener(this)
             sensorScanActive = false
+            if (::radarView.isInitialized) radarView.clearDetection()
         }
     }
 
@@ -1195,7 +1199,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     val deviation = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
                     latestMagneticDeviation = deviation
                     magneticGraph.addSample(deviation)
-                    magneticBaselineLabel.text = String.format(Locale.US, "HORIZONTAL VECTOR Δ: %.2f µT", deviation)
+                    magneticBaselineLabel.text = String.format(Locale.US, "VECTOR Δ: %.2f µT", deviation)
                     val candidate = RadarDetectionPolicy.isAnomaly(deviation)
                     if (candidate) consecutiveMagneticHits++ else consecutiveMagneticHits = 0
                     val active = consecutiveMagneticHits >= 3
