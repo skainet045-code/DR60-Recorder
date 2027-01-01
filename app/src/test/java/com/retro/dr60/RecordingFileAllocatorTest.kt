@@ -49,10 +49,9 @@ class RecordingFileAllocatorTest {
             (12_000.0 * sin(2.0 * Math.PI * 440.0 * index / 24_000.0)).toInt().toShort()
         }
 
-        ImaAdpcmWaveWriter(output, 24_000).use { writer ->
-            writer.writeSamples(samples, samples.size)
-            writer.finish()
-        }
+        val writer = ImaAdpcmWaveWriter(output, 24_000)
+        writer.writeSamples(samples, samples.size)
+        writer.finish()
 
         RandomAccessFile(output, "r").use { raf ->
             assertEquals("RIFF", readFourCc(raf))
