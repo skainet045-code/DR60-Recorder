@@ -1199,17 +1199,17 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                         stopPlayback()
                         if (playbackThread?.isAlive == true) {
                             toast(getString(R.string.playback_stopping))
-                            return@setOnClickListener
+                        } else {
+                            selectedFile = file
+                            recordedMillis = 0L
+                            playbackPosition = 0
+                            playbackSampleCount = 0
+                            playbackData = null
+                            seekBar.progress = 0
+                            playbackTimeLabel.text = getString(R.string.zero_playback_time)
+                            updateSelectedLabel()
+                            refreshFiles()
                         }
-                        selectedFile = file
-                        recordedMillis = 0L
-                        playbackPosition = 0
-                        playbackSampleCount = 0
-                        playbackData = null
-                        seekBar.progress = 0
-                        playbackTimeLabel.text = getString(R.string.zero_playback_time)
-                        updateSelectedLabel()
-                        refreshFiles()
                     }
                 }
                 val params = fullWidth(43).apply {
