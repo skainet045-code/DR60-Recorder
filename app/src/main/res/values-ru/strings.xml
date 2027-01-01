@@ -188,4 +188,7 @@
     <string name="mic_route_query_failed">Ошибка проверки маршрута: %1$s</string>
     <string name="mic_routing_caveat">ВАЖНО: список показывает микрофоны, доступные Android, но не означает, что приложение записывает со всех одновременно. Активный вход выбирает Android/OEM.</string>
     <string name="not_reported">нет данных</string>
+    <string name="mode_sp_description">Запись SP: WAV 6000 Гц.</string>
+    <string name="mode_lp_description">Запись LP: WAV 4000 Гц.</string>
+    <string name="mode_wide_description">Запись WIDE: WAV 24000 Гц из захвата 48000 Гц.</string>
 </resources>
