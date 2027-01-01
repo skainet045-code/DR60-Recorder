@@ -700,7 +700,7 @@ class MainActivity : Activity(), SensorEventListener {
                     if (SonarRadarMath.shouldCreateBlip(active, deviation, bearing != null) &&
                         now - lastRadarBlipAt >= 900L
                     ) {
-                        radarView.addAnomaly(bearing, deviation, now)
+                        bearing?.let { radarView.addAnomaly(it, deviation, now) }
                         lastRadarBlipAt = now
                     }
                     if (active && now - lastMagneticEventAt >= 3000L) {
