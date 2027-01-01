@@ -1929,6 +1929,25 @@ internal object SonarRadarMath {
     }
 }
 
+internal object OpticalPixelProcessor {
+    fun boostLuma(luma: Int): Int {
+        val bounded = luma.coerceIn(0, 255)
+        if (bounded == 0 || bounded == 255) return bounded
+        val normalized = bounded / 255.0
+        return (Math.pow(normalized, 0.58) * 255.0).toInt().coerceIn(0, 255)
+    }
+
+    fun motionIntensity(currentLuma: Int, previousLuma: Int?, threshold: Int = 14): Int {
+        if (previousLuma == null) return 0
+        val difference = abs(currentLuma.coerceIn(0, 255) - previousLuma.coerceIn(0, 255))
+        val safeThreshold = threshold.coerceIn(0, 254)
+        if (difference <= safeThreshold) return 0
+        return (((difference - safeThreshold) * 255f) / (255 - safeThreshold))
+            .toInt()
+            .coerceIn(0, 255)
+    }
+}
+
 private class MagneticRadarView(context: android.content.Context) : View(context) {
     private data class AnomalyBlip(
         val bearing: Float,
