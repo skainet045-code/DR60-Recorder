@@ -58,13 +58,16 @@ For local builds, open the project in Android Studio and run the `testDebugUnitT
 
 - Build #174 completed successfully, and its APK was manually installed and tested by the project owner on a Samsung Galaxy A15.
 - Build #175 completed successfully after the three-page feature branch was merged into the stability-audit branch.
+- Build #176 completed successfully on the stability-audit branch.
+- Build #177 completed successfully on `main`, including the configured unit tests and debug APK assembly.
 - The automated build validates the project build and configured unit tests; it does not replace testing camera, microphone, and sensors on each target device.
 
 ## Project status
 
-The current tested feature work is maintained in the `audit/ghost-hunter-stability-2027-01-01` branch and is proposed for promotion to `main through pull request #2. The three-page update was merged into that audit branch through pull request #3. Check the pull requests and Actions pages for the latest review and build status.
+The stability audit and three-page update have been merged into `main` through pull requests #2 and #3. The current default branch contains the integrated GHOST HUNTER app.
 
 - [Repository](https://github.com/skainet045-code/DR60-Recorder)
-- [Pull request #2 — stability audit and release to main](https://github.com/skainet045-code/DR60-Recorder/pull/2)
+- [Pull request #2 — stability audit and merge to main](https://github.com/skainet045-code/DR60-Recorder/pull/2)
 - [Pull request #3 — three swipeable pages](https://github.com/skainet045-code/DR60-Recorder/pull/3)
 - [GitHub Actions builds](https://github.com/skainet045-code/DR60-Recorder/actions)
+- [Latest successful main build #177](https://github.com/skainet045-code/DR60-Recorder/actions/runs/53178989601)
