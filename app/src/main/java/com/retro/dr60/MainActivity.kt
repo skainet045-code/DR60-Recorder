@@ -2104,12 +2104,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     addInvestigationLog("REC SAVED", getString(R.string.log_manual_saved), target)
                     playbackData = null
                     playbackPosition = 0
-                    val decodedMetadata = try { ImaAdpcmWaveReader.decode(target) } catch (error: Exception) {
+                    val metadata = try { ImaAdpcmWaveReader.readMetadata(target) } catch (error: Exception) {
                         Log.e("GHOST_HUNTER", "Could not inspect saved recording", error)
                         null
                     }
-                    playbackSampleCount = decodedMetadata?.samples?.size ?: 0
-                    playbackRate = decodedMetadata?.sampleRate ?: selectedMode.sampleRate
+                    playbackSampleCount = metadata?.sampleCount ?: 0
+                    playbackRate = metadata?.sampleRate ?: selectedMode.sampleRate
                     refreshFiles()
                     toast(getString(R.string.recording_saved_selected, target.name))
                 }
@@ -2742,6 +2742,11 @@ internal data class ImaDecodedAudio(
     val samples: ShortArray
 )
 
+internal data class ImaWaveMetadata(
+    val sampleRate: Int,
+    val sampleCount: Int
+)
+
 private object ImaAdpcmCodec {
     private val stepTable = intArrayOf(
         7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31,
@@ -2800,6 +2805,53 @@ private object ImaAdpcmCodec {
 }
 
 internal object ImaAdpcmWaveReader {
+    /** Reads WAV timing metadata without allocating the decoded PCM buffer. */
+    fun readMetadata(file: File): ImaWaveMetadata {
+        RandomAccessFile(file, "r").use { raf ->
+            require(readFourCc(raf) == "RIFF") { "Not a RIFF file" }
+            readIntLE(raf)
+            require(readFourCc(raf) == "WAVE") { "Not a WAV file" }
+            var formatTag = -1
+            var channels = 0
+            var sampleRate = 0
+            var bitsPerSample = 0
+            var blockAlign = 0
+            var samplesPerBlock = 0
+            var declaredSamples = -1L
+            var dataLength = -1L
+            while (raf.filePointer + 8 <= raf.length()) {
+                val id = readFourCc(raf)
+                val size = readIntLE(raf).toLong() and 0xffffffffL
+                val start = raf.filePointer
+                when (id) {
+                    "fmt " -> {
+                        formatTag = readShortLE(raf)
+                        channels = readShortLE(raf)
+                        sampleRate = readIntLE(raf)
+                        readIntLE(raf)
+                        blockAlign = readShortLE(raf)
+                        bitsPerSample = readShortLE(raf)
+                        if (size >= 20) {
+                            val extraSize = readShortLE(raf)
+                            if (extraSize >= 2) samplesPerBlock = readShortLE(raf)
+                        }
+                    }
+                    "fact" -> if (size >= 4) declaredSamples = readIntLE(raf).toLong() and 0xffffffffL
+                    "data" -> dataLength = size
+                }
+                raf.seek(start + size + (size and 1L))
+            }
+            require(formatTag == 0x0011 && channels == 1 && bitsPerSample == 4) { "Unsupported WAV encoding" }
+            require(sampleRate > 0 && blockAlign >= 5 && samplesPerBlock >= 2 && dataLength >= 0L) {
+                "Invalid IMA ADPCM WAV header"
+            }
+            val blocks = ceil(dataLength.toDouble() / blockAlign.toDouble()).toLong()
+            val maximum = blocks * samplesPerBlock
+            val samples = if (declaredSamples >= 0L) min(maximum, declaredSamples) else maximum
+            return ImaWaveMetadata(sampleRate, samples.coerceAtMost(Int.MAX_VALUE.toLong()).toInt())
+        }
+    }
+
     fun decode(file: File): ImaDecodedAudio {
         RandomAccessFile(file, "r").use { raf ->
             if (readFourCc(raf) != "RIFF") throw IllegalArgumentException("Not a RIFF file")
