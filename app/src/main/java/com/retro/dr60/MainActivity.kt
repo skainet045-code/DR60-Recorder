@@ -737,7 +737,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(seekBar, fullWidth(46))
         val playbackActions = horizontalRow()
         playbackTimeLabel = TextView(this).apply {
-            text = "00:00 / 00:00"
+            text = getString(R.string.zero_playback_time)
             textSize = 11f
             setTextColor(Color.rgb(185, 218, 188))
             typeface = Typeface.MONOSPACE
@@ -1181,16 +1181,20 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     if (selected) Color.rgb(83, 105, 87) else Color.rgb(75, 79, 81),
                     Color.WHITE
                 ) {
-                    stopPlayback()
-                    selectedFile = file
-                    recordedMillis = 0L
-                    playbackPosition = 0
-                    playbackSampleCount = 0
-                    playbackData = null
-                    seekBar.progress = 0
-                    playbackTimeLabel.text = "00:00 / 00:00"
-                    updateSelectedLabel()
-                    refreshFiles()
+                    if (recording || recordThread?.isAlive == true) {
+                        toast(getString(R.string.stop_recording_first))
+                    } else {
+                        stopPlayback()
+                        selectedFile = file
+                        recordedMillis = 0L
+                        playbackPosition = 0
+                        playbackSampleCount = 0
+                        playbackData = null
+                        seekBar.progress = 0
+                        playbackTimeLabel.text = getString(R.string.zero_playback_time)
+                        updateSelectedLabel()
+                        refreshFiles()
+                    }
                 }
                 val params = fullWidth(43).apply {
                     bottomMargin = dp(4)
@@ -1271,7 +1275,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                             playbackSampleCount = 0
                             playbackData = null
                             seekBar.progress = 0
-                            if (::playbackTimeLabel.isInitialized) playbackTimeLabel.text = "00:00 / 00:00"
+                            if (::playbackTimeLabel.isInitialized) playbackTimeLabel.text = getString(R.string.zero_playback_time)
                             refreshFiles()
                             toast(getString(R.string.recording_selected, file.name))
                         } else toast(getString(R.string.recording_file_missing, path))
@@ -1293,7 +1297,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun moveSelection(delta: Int) {
-        if (recording) {
+        if (recording || recordThread?.isAlive == true) {
             toast(getString(R.string.stop_recording_first))
             return
         }
@@ -1321,6 +1325,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun confirmErase() {
         if (holdEnabled) {
             toast(getString(R.string.hold_erase_locked))
+            return
+        }
+        if (recording || recordThread?.isAlive == true) {
+            toast(getString(R.string.stop_recording_first))
             return
         }
         val file = selectedFile
@@ -1847,7 +1855,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             toast(getString(R.string.hold_stop_locked))
             return
         }
-        if (recording) {
+        if (recording || recordThread?.isAlive == true) {
             try {
                 audioRecord?.stop()
             } catch (_: Exception) {
@@ -1855,7 +1863,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             // Wait briefly for the recording thread to finalize the WAV header
             // before PLAY can open the just-recorded file.
             try {
-                recordThread?.join(2500L)
+                recordThread?.join(5000L)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
