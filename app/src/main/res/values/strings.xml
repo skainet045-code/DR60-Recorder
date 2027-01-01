@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="permission_microphone_denied">Microphone permission was not granted.</string>
+    <string name="permission_camera_denied">Camera permission was not granted.</string>
+    <string name="mode_change_blocked">Stop recording before changing the recording mode.</string>
+    <string name="stop_playback_before_filter">Stop playback before changing the audio filter.</string>
+    <string name="filter_normal_description">NORMAL: original audio without filtering.</string>
+    <string name="filter_voice_description">VOICE: speech-focused band-pass with gentle normalization.</string>
+    <string name="filter_detail_description">DETAIL: emphasizes mid and high frequencies.</string>
+    <string name="auto_capture_enabled">EVP Auto Capture enabled.</string>
+    <string name="auto_capture_disabled">EVP Auto Capture disabled.</string>
+    <string name="folder_empty">Folder %1$s is empty.</string>
+    <string name="recording_selected">Selected recording: %1$s</string>
+    <string name="recording_file_missing">Audio file not found: %1$s</string>
+    <string name="no_recording_selected">No recording selected.</string>
+    <string name="stop_recording_first">Stop recording first.</string>
+    <string name="no_recordings_in_folder">There are no recordings in this folder.</string>
+    <string name="delete_recording_title">Delete recording?</string>
+    <string name="delete_recording_message">The file %1$s will be permanently deleted.</string>
+    <string name="cancel">CANCEL</string>
+    <string name="delete">DELETE</string>
+    <string name="recording_deleted">Recording deleted.</string>
+    <string name="recording_delete_failed">Could not delete the recording.</string>
+    <string name="recording_already_active">Recording is already active.</string>
+    <string name="previous_recording_finishing">The previous recording is still being finalized.</string>
+    <string name="microphone_open_failed">Could not open the microphone.</string>
+    <string name="wav_create_failed">Could not create the WAV file: %1$s</string>
+    <string name="recording_start_failed">Could not start recording: %1$s</string>
+    <string name="recording_saved_selected">Recording saved and selected: %1$s</string>
+    <string name="recording_started">Recording started (%1$s).</string>
+    <string name="playback_stopping">Playback is stopping…</string>
+    <string name="select_recording">Select a recording.</string>
+    <string name="playback_failed">Playback error: %1$s</string>
+    <string name="operation_failed">Operation failed: %1$s</string>
+</resources>
