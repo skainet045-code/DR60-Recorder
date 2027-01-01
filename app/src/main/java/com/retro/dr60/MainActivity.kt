@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         set(value) { _selectedRecording.value = value }
     private var currentToast: Toast? = null
     private var holdEnabled = false
-    private var batteryPercent = 0
+    private var batteryPercent = -1
     private var lastBatteryRefreshAt = 0L
     private val batteryManager by lazy { getSystemService(BATTERY_SERVICE) as BatteryManager }
 
@@ -1346,6 +1346,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun requestRecordPermissionAndStart() {
+        if (holdEnabled) {
+            toast("HOLD is ON — release HOLD to record")
+            return
+        }
         if (recording) {
             toast(getString(R.string.recording_already_active))
             return
@@ -1685,16 +1689,23 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         val sessionFolder = folder
         val selectedMode = mode
-        val target = newRecordingFile(sessionFolder)
         val recorder = createAudioRecord()
         if (recorder == null) {
             toast(getString(R.string.microphone_open_failed))
+            return
+        }
+        val target = try {
+            newRecordingFile(sessionFolder)
+        } catch (error: Exception) {
+            recorder.release()
+            toast(getString(R.string.wav_create_failed, error.message ?: "unknown"))
             return
         }
         val writer = try {
             ImaAdpcmWaveWriter(target, selectedMode.sampleRate)
         } catch (error: Exception) {
             recorder.release()
+            target.delete()
             toast(getString(R.string.wav_create_failed, error.message ?: "unknown"))
             return
         }
@@ -2091,7 +2102,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             smallPaint.textSize = dp(10).toFloat()
             canvas.drawText(if (isRecording) "REC  ●" else if (isPlaying) "PLAY  ▶" else "STOP", dp(18).toFloat(), dp(25).toFloat(), smallPaint)
             canvas.drawText(if (holdEnabled) "HOLD ON" else "HOLD OFF", width * 0.34f, dp(25).toFloat(), smallPaint)
-            canvas.drawText("BAT $batteryPercent%", width - dp(76).toFloat(), dp(25).toFloat(), smallPaint)
+            canvas.drawText(if (batteryPercent in 0..100) "BAT $batteryPercent%" else "BAT --", width - dp(76).toFloat(), dp(25).toFloat(), smallPaint)
 
             textPaint.textSize = dp(47).toFloat()
             val seconds = elapsedMillis / 1000L
