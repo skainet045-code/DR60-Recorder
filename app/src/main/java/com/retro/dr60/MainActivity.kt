@@ -271,7 +271,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 startRecording()
             } else {
                 pendingPermissionStart = false
-                toast("Разрешение на микрофон не предоставлено")
+                toast(getString(R.string.permission_microphone_denied))
             }
         }
         cameraPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -280,7 +280,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 startCamera()
             } else {
                 pendingCameraPermission = false
-                toast("Разрешение CAMERA не предоставлено")
+                toast(getString(R.string.permission_camera_denied))
             }
         }
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
@@ -461,7 +461,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     Color.WHITE
                 ) {
                     if (recording) {
-                        toast("Режим нельзя менять во время записи")
+                        toast(getString(R.string.mode_change_blocked))
                     } else {
                         mode = option
                         lcd.modeLabel = mode.label
@@ -497,7 +497,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         evpFilterButton = makeButton("EVP FILTER: NORMAL", Color.rgb(65, 91, 73), Color.WHITE) {
             if (playbackThread?.isAlive == true) {
-                toast("Остановите воспроизведение перед сменой фильтра")
+                toast(getString(R.string.stop_playback_before_filter))
             } else {
                 playbackEnhancement = when (playbackEnhancement) {
                     PlaybackEnhancement.NORMAL -> PlaybackEnhancement.VOICE
@@ -506,9 +506,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 }
                 evpFilterButton.text = "EVP FILTER: ${playbackEnhancement.label}"
                 toast(when (playbackEnhancement) {
-                    PlaybackEnhancement.NORMAL -> "Исходное звучание без фильтра"
-                    PlaybackEnhancement.VOICE -> "VOICE: полоса речи + мягкая нормализация"
-                    PlaybackEnhancement.DETAIL -> "DETAIL: подчёркнуты средние и высокие частоты"
+                    PlaybackEnhancement.NORMAL -> getString(R.string.filter_normal_description)
+                    PlaybackEnhancement.VOICE -> getString(R.string.filter_voice_description)
+                    PlaybackEnhancement.DETAIL -> getString(R.string.filter_detail_description)
                 })
             }
         }
@@ -517,7 +517,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             autoCaptureEnabled = !autoCaptureEnabled
             autoCaptureButton.text = "EVP AUTO CAPTURE: " + if (autoCaptureEnabled) "ON" else "OFF"
             autoCaptureStatus.text = if (autoCaptureEnabled) "AUTO CAPTURE ARMED • waiting for sudden audio changes" else "AUTO CAPTURE DISABLED"
-            toast(if (autoCaptureEnabled) "EVP Auto Capture включён" else "EVP Auto Capture выключен")
+            toast(getString(if (autoCaptureEnabled) R.string.auto_capture_enabled else R.string.auto_capture_disabled))
         }
         column.addView(autoCaptureButton, fullWidth(46))
         autoCaptureStatus = TextView(this).apply {
@@ -1106,7 +1106,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     action()
                 } catch (error: Exception) {
                     Log.e("GHOST_HUNTER", "Button action failed: $label", error)
-                    Toast.makeText(context, "Operation failed: ${error.message ?: "sensor error"}", Toast.LENGTH_LONG).show()
+                    toast(getString(R.string.operation_failed, error.message ?: "sensor error"))
                 }
             }
         }
@@ -1160,7 +1160,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         if (list.isEmpty()) {
             filesContainer.addView(TextView(this).apply {
-                text = "Папка " + folder + " пуста"
+                text = getString(R.string.folder_empty, folder)
                 textSize = 12f
                 setTextColor(Color.LTGRAY)
                 gravity = Gravity.CENTER
@@ -1262,8 +1262,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                             playbackData = null
                             seekBar.progress = 0
                             refreshFiles()
-                            toast("Выбрана запись: \${file.name}")
-                        } else toast("Аудиофайл не найден: $path")
+                            toast(getString(R.string.recording_selected, file.name))
+                        } else toast(getString(R.string.recording_file_missing, path))
                     }
                 }
             }
@@ -1278,17 +1278,17 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (!::selectedLabel.isInitialized) return
         selectedLabel.text = selectedFile?.let {
             "SELECTED: " + it.name + "  (" + fileSizeLabel(it) + ")"
-        } ?: "Нет выбранной записи"
+        } ?: getString(R.string.no_recording_selected)
     }
 
     private fun moveSelection(delta: Int) {
         if (recording) {
-            toast("Сначала остановите запись")
+            toast(getString(R.string.stop_recording_first))
             return
         }
         val list = filesInFolder()
         if (list.isEmpty()) {
-            toast("В папке нет записей")
+            toast(getString(R.string.no_recordings_in_folder))
             return
         }
         val current = selectedFile?.let { list.indexOf(it) } ?: -1
@@ -1313,21 +1313,21 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         val file = selectedFile
         if (file == null || !file.exists()) {
-            toast("Нет выбранной записи")
+            toast(getString(R.string.no_recording_selected))
             return
         }
         AlertDialog.Builder(this)
-            .setTitle("Удалить запись?")
-            .setMessage("Файл " + file.name + " будет удалён без возможности восстановления.")
-            .setNegativeButton("ОТМЕНА", null)
-            .setPositiveButton("УДАЛИТЬ") { _, _ ->
+            .setTitle(R.string.delete_recording_title)
+            .setMessage(getString(R.string.delete_recording_message, file.name))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.delete) { _, _ ->
                 stopPlayback()
                 if (file.delete()) {
                     resetPlaybackSelection()
                     refreshFiles()
-                    toast("Запись удалена")
+                    toast(getString(R.string.recording_deleted))
                 } else {
-                    toast("Не удалось удалить файл")
+                    toast(getString(R.string.recording_delete_failed))
                 }
             }
             .show()
@@ -1335,7 +1335,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun requestRecordPermissionAndStart() {
         if (recording) {
-            toast("Запись уже идёт")
+            toast(getString(R.string.recording_already_active))
             return
         }
         if (playbackThread?.isAlive == true) stopPlayback()
@@ -1667,7 +1667,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (holdEnabled) { toast("HOLD is ON — release HOLD to record"); return }
         if (recording) return
         if (recordThread?.isAlive == true) {
-            toast("Предыдущая запись ещё завершается")
+            toast(getString(R.string.previous_recording_finishing))
             return
         }
         val sessionFolder = folder
@@ -1675,14 +1675,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val target = newRecordingFile(sessionFolder)
         val recorder = createAudioRecord()
         if (recorder == null) {
-            toast("Не удалось открыть микрофон")
+            toast(getString(R.string.microphone_open_failed))
             return
         }
         val writer = try {
             ImaAdpcmWaveWriter(target, selectedMode.sampleRate)
         } catch (error: Exception) {
             recorder.release()
-            toast("Ошибка создания WAV: " + (error.message ?: "unknown"))
+            toast(getString(R.string.wav_create_failed, error.message ?: "unknown"))
             return
         }
 
@@ -1705,7 +1705,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             audioRecord = null
             writer.close()
             target.delete()
-            toast("Не удалось начать запись: " + (error.message ?: "unknown"))
+            toast(getString(R.string.recording_start_failed, error.message ?: "unknown"))
             return
         }
 
@@ -1808,14 +1808,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     playbackSampleCount = 0
                     playbackPosition = 0
                     refreshFiles()
-                    toast("Запись сохранена и выбрана: " + target.name)
+                    toast(getString(R.string.recording_saved_selected, target.name))
                 }
             }
         }.apply {
             name = "DR60-AudioRecord"
             start()
         }
-        toast("REC — запись началась (" + mode.label + ")")
+        toast(getString(R.string.recording_started, mode.label))
     }
 
     private fun stopAll(force: Boolean = false) {
@@ -1878,7 +1878,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val activeThread = playbackThread
         if (activeThread != null && activeThread.isAlive) {
             if (playbackStopRequested) {
-                toast("Остановка воспроизведения…")
+                toast(getString(R.string.playback_stopping))
                 return
             }
             playbackPaused = !playbackPaused
@@ -1899,7 +1899,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         val file = selectedFile
         if (file == null || !file.exists()) {
-            toast("Выберите запись")
+            toast(getString(R.string.select_recording))
             return
         }
         playbackStopRequested = false
@@ -1984,7 +1984,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     playbackPosition = decoded.samples.size
                 }
             } catch (error: Exception) {
-                ui.post { toast("Ошибка воспроизведения: " + (error.message ?: "unknown")) }
+                ui.post { toast(getString(R.string.playback_failed, error.message ?: "unknown")) }
             } finally {
                 try {
                     track?.release()
