@@ -43,11 +43,13 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Bundle
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -69,6 +71,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity(), SensorEventListener {
 
@@ -92,6 +95,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var investigationLogContainer: LinearLayout
     private val investigationLogEntries = mutableListOf<String>()
     private lateinit var seekBar: SeekBar
+    private lateinit var playbackTimeLabel: TextView
+    private lateinit var playbackToggleButton: Button
 
     private val ui = Handler(Looper.getMainLooper())
     private var mode = RecordMode.SP
@@ -102,7 +107,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var autoCaptureButton: Button
     private lateinit var autoCaptureStatus: TextView
     private var folder = "A"
-    private var selectedFile: File? = null
+    private val selectedRecordingState = MutableStateFlow<File?>(null)
+    private var selectedFile: File?
+        get() = selectedRecordingState.value
+        set(value) { selectedRecordingState.value = value }
+    private var currentToast: Toast? = null
+    private var holdEnabled = false
+    private var batteryLevel = -1
+    private var batteryRefreshAt = 0L
+    private var actualInputSampleRate = INPUT_SAMPLE_RATE
 
     @Volatile private var recording = false
     @Volatile private var recordingStartedAt = 0L
@@ -154,6 +167,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var previousMagnetic: FloatArray? = null
     private var lastMagneticEventAt = 0L
     private var lastMagneticSampleAt = 0L
+    private var sensorScanStartedAt = 0L
     private var magneticDataStale = false
     private var consecutiveMagneticHits = 0
     private var calibrationStartedAt = 0L
@@ -172,7 +186,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         override fun run() {
             if (!sensorScanActive) return
             val now = SystemClock.elapsedRealtime()
-            val stale = lastMagneticSampleAt == 0L || now - lastMagneticSampleAt > 3000L
+            val stale = now - sensorScanStartedAt > 3000L &&
+                (lastMagneticSampleAt == 0L || now - lastMagneticSampleAt > 3000L)
             if (stale && !magneticDataStale) {
                 magneticDataStale = true
                 sensorStatusLabel.text = "NO LIVE MAGNETOMETER DATA"
