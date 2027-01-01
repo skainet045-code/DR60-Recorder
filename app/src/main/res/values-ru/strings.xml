@@ -127,4 +127,22 @@
     <string name="pause">ПАУЗА</string>
     <string name="zero_playback_time">00:00 / 00:00</string>
     <string name="camera_telemetry_standby_long">КАМЕРА ВЫКЛ • Δ МАГ / АУДИО / ВРЕМЯ ОЖИДАНИЕ</string>
+    <string name="spectrum_plot_title">СПЕКТР 100 Гц — 6,5 кГц*</string>
+    <string name="live">В РЕАЛЬНОМ ВРЕМЕНИ</string>
+    <string name="wait">ОЖИДАНИЕ</string>
+    <string name="low">НИЗКИЕ</string>
+    <string name="mid">СРЕДНИЕ</string>
+    <string name="high">ВЫСОКИЕ</string>
+    <string name="voice_like_possible">ВОЗМОЖЕН АКУСТИЧЕСКИЙ РИСУНОК ГОЛОСА</string>
+    <string name="voice_like_not_detected">АКУСТИЧЕСКИЙ РИСУНОК ГОЛОСА НЕ ОБНАРУЖЕН</string>
+    <string name="sonar_live">СОНАР • РАБОТАЕТ</string>
+    <string name="sonar_standby">СОНАР • ОЖИДАНИЕ</string>
+    <string name="sonar_sweep">СКАН 3,0 с</string>
+    <string name="sonar_blips">МЕТКИ %1$d/8</string>
+    <string name="sonar_deviation">Δ %.1f мкТл</string>
+    <string name="sonar_waiting">ОЖИДАНИЕ ДАННЫХ</string>
+    <string name="magnetic_graph_title">ОТКЛОНЕНИЕ ПОЛЯ • мкТл</string>
+    <string name="magnetic_graph_max">МАКС. %.1f</string>
+    <string name="file_label">ФАЙЛ</string>
+    <string name="battery_label">БАТ</string>
 </resources>
