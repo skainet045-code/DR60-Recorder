@@ -188,4 +188,7 @@
     <string name="mic_route_query_failed">Route query failed: %1$s</string>
     <string name="mic_routing_caveat">IMPORTANT: listed microphones are hardware endpoints Android exposes; this does not mean the app records all of them simultaneously. Android/OEM routing decides the active microphone path.</string>
     <string name="not_reported">not reported</string>
+    <string name="mode_sp_description">SP recording: 6000 Hz output WAV.</string>
+    <string name="mode_lp_description">LP recording: 4000 Hz output WAV.</string>
+    <string name="mode_wide_description">WIDE recording: 24000 Hz WAV from 48000 Hz capture.</string>
 </resources>
