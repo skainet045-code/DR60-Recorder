@@ -505,6 +505,113 @@ class MainActivity : Activity(), SensorEventListener, LifecycleOwner {
         }
         column.addView(sensorNote, fullWidth(68))
 
+        // Third instrument block: optical camera viewfinder.
+        column.addView(caption("OPTICAL & IR SENSOR  •  LIVE CAMERA ANALYSIS"), fullWidth(30))
+        opticalStatusLabel = sensorValueText("CAMERA OFF • PRESS CAM ON")
+        column.addView(opticalStatusLabel, fullWidth(26))
+
+        val opticalFrame = FrameLayout(this).apply {
+            setBackgroundColor(Color.rgb(3, 13, 9))
+            clipToOutline = true
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(3, 13, 9))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(2), Color.rgb(65, 116, 78))
+            }
+        }
+        opticalPreviewView = PreviewView(this).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            setBackgroundColor(Color.BLACK)
+        }
+        opticalFrame.addView(
+            opticalPreviewView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        opticalProcessedImage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+        }
+        opticalFrame.addView(
+            opticalProcessedImage,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+        opticalTelemetryOverlay = TextView(this).apply {
+            text = "TIME --:--:--\nΔ -- µT  •  MIC IDLE"
+            textSize = 9f
+            letterSpacing = 0.02f
+            setTextColor(Color.rgb(151, 255, 165))
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(205, 0, 10, 4))
+                cornerRadius = dp(4).toFloat()
+            }
+        }
+        opticalFrame.addView(
+            opticalTelemetryOverlay,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            ).apply {
+                setMargins(dp(7), dp(7), dp(7), 0)
+            }
+        )
+        column.addView(
+            opticalFrame,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(225)
+            ).apply {
+                topMargin = dp(4)
+                bottomMargin = dp(5)
+            }
+        )
+
+        val opticalModes = horizontalRow()
+        opticalRawButton = makeButton("RAW", Color.rgb(74, 103, 78), Color.WHITE) {
+            setOpticalMode(OpticalMode.RAW)
+        }.apply { textSize = 9f }
+        opticalIrButton = makeButton("IR / LOW-LIGHT", Color.rgb(58, 68, 60), Color.WHITE) {
+            setOpticalMode(OpticalMode.IR_BOOST)
+        }.apply { textSize = 9f }
+        opticalMotionButton = makeButton("MOTION / DIFF", Color.rgb(58, 68, 60), Color.WHITE) {
+            setOpticalMode(OpticalMode.MOTION_DIFF)
+        }.apply { textSize = 9f }
+        opticalModes.addView(opticalRawButton, equalWeight())
+        opticalModes.addView(opticalIrButton, equalWeight())
+        opticalModes.addView(opticalMotionButton, equalWeight())
+        column.addView(opticalModes, fullWidth(48))
+
+        val opticalControls = horizontalRow()
+        opticalCameraButton = makeButton("CAM ON", Color.rgb(54, 100, 65), Color.WHITE) {
+            toggleOpticalCamera()
+        }
+        opticalControls.addView(opticalCameraButton, equalWeight())
+        opticalSnapshotButton = makeButton("SNAPSHOT", Color.rgb(92, 90, 58), Color.WHITE) {
+            saveOpticalSnapshot()
+        }
+        opticalControls.addView(opticalSnapshotButton, equalWeight())
+        column.addView(opticalControls, fullWidth(48))
+
+        val opticalNote = TextView(this).apply {
+            text = "LOW-LIGHT is digital brightness enhancement, not thermal imaging. Near-IR LED visibility depends on the phone camera sensor and its IR-cut filter. MIC telemetry uses the DR-60 level only while REC is active."
+            textSize = 9f
+            setTextColor(Color.rgb(155, 164, 158))
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(3), dp(4), dp(8))
+        }
+        column.addView(opticalNote, fullWidth(58))
+        setOpticalMode(OpticalMode.RAW)
+
         val seekCaption = caption("PLAYBACK POSITION")
         column.addView(seekCaption, fullWidth(26))
         seekBar = SeekBar(this).apply {
