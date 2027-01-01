@@ -13,7 +13,6 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.media.AudioAttributes
 import android.media.AudioManager
-import android.media.AudioDeviceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.AudioTrack
@@ -939,71 +938,71 @@ class MainActivity : Activity(), SensorEventListener {
     private fun showMicrophoneDiagnostics() {
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
         val report = StringBuilder()
-        report.append("GHOST HUNTER • INPUT DIAGNOSTICS\\n\\n")
-        report.append("APP CAPTURE: 48000 Hz • PCM 16-bit • MONO\\n")
-        report.append("SOURCE ORDER: UNPROCESSED → VOICE_RECOGNITION\\n")
-        report.append("Digital gain does not increase physical mic sensitivity.\\n\\n")
+        report.append("GHOST HUNTER • INPUT DIAGNOSTICS\n\n")
+        report.append("APP CAPTURE: 48000 Hz • PCM 16-bit • MONO\n")
+        report.append("SOURCE ORDER: UNPROCESSED → VOICE_RECOGNITION\n")
+        report.append("Digital gain does not increase physical mic sensitivity.\n\n")
 
         val inputs = try {
             audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS).toList()
         } catch (error: Exception) {
-            report.append("INPUT ENUMERATION ERROR: ${error.message}\\n")
+            report.append("INPUT ENUMERATION ERROR: ${error.message}\n")
             emptyList()
         }
 
-        report.append("ANDROID INPUT DEVICES: ${inputs.size}\\n")
-        if (inputs.isEmpty()) report.append("No input devices reported.\\n")
+        report.append("ANDROID INPUT DEVICES: ${inputs.size}\n")
+        if (inputs.isEmpty()) report.append("No input devices reported.\n")
         inputs.forEachIndexed { index, device ->
-            report.append("\\n[${index + 1}] ${device.productName}\\n")
-            report.append("ID ${device.id} • type ${device.type}\\n")
-            report.append("Rates: ${device.sampleRates?.joinToString().takeUnless { it.isNullOrBlank() } ?: "not specified"}\\n")
-            report.append("Channels: ${device.channelCounts?.joinToString().takeUnless { it.isNullOrBlank() } ?: "not specified"}\\n")
-            report.append("Channel masks: ${device.channelMasks?.joinToString().takeUnless { it.isNullOrBlank() } ?: "not specified"}\\n")
+            report.append("\n[${index + 1}] ${device.productName}\n")
+            report.append("ID ${device.id} • type ${device.type}\n")
+            report.append("Rates: ${device.sampleRates?.joinToString().takeUnless { it.isNullOrBlank() } ?: "not specified"}\n")
+            report.append("Channels: ${device.channelCounts?.joinToString().takeUnless { it.isNullOrBlank() } ?: "not specified"}\n")
+            report.append("Channel masks: ${device.channelMasks?.joinToString().takeUnless { it.isNullOrBlank() } ?: "not specified"}\n")
         }
 
-        report.append("\\nMICROPHONE ARRAY INFO (if exposed):\\n")
+        report.append("\nMICROPHONE ARRAY INFO (if exposed):\n")
         try {
             val microphones = audioManager.microphones
-            report.append("Reported microphones: ${microphones.size}\\n")
+            report.append("Reported microphones: ${microphones.size}\n")
             microphones.forEachIndexed { index, mic ->
-                report.append("\\nMIC ${index + 1}: type ${mic.type}, location ${mic.location}\\n")
-                report.append("Address: ${mic.address.ifBlank { "not reported" }}\\n")
-                report.append("Group ${mic.group}, index ${mic.indexInTheGroup}\\n")
+                report.append("\nMIC ${index + 1}: type ${mic.type}, location ${mic.location}\n")
+                report.append("Address: ${mic.address.ifBlank { "not reported" }}\n")
+                report.append("Group ${mic.group}, index ${mic.indexInTheGroup}\n")
                 val response = mic.frequencyResponse
                 if (response.isNotEmpty()) {
                     val frequencies = response.map { it.first }.filter { it.isFinite() }
                     if (frequencies.isNotEmpty()) {
-                        report.append("Frequency response points: ${frequencies.minOrNull()}–${frequencies.maxOrNull()} Hz\\n")
+                        report.append("Frequency response points: ${frequencies.minOrNull()}–${frequencies.maxOrNull()} Hz\n")
                     }
                 } else {
-                    report.append("Frequency response: not reported\\n")
+                    report.append("Frequency response: not reported\n")
                 }
-                report.append("Sensitivity: ${mic.sensitivity} dBFS/Pa • max SPL: ${mic.maxSpl} dB • min SPL: ${mic.minSpl} dB\\n")
+                report.append("Sensitivity: ${mic.sensitivity} dBFS/Pa • max SPL: ${mic.maxSpl} dB • min SPL: ${mic.minSpl} dB\n")
             }
         } catch (error: Exception) {
-            report.append("Microphone metadata unavailable: ${error.message}\\n")
+            report.append("Microphone metadata unavailable: ${error.message}\n")
         }
 
         val activeRecorder = audioRecord
-        report.append("\\nACTIVE RECORDER ROUTE:\\n")
+        report.append("\nACTIVE RECORDER ROUTE:\n")
         if (activeRecorder == null) {
-            report.append("Recorder is stopped. Start REC to inspect its actual route.\\n")
+            report.append("Recorder is stopped. Start REC to inspect its actual route.\n")
         } else {
             try {
                 val route = activeRecorder.routedDevice
                 if (route == null) {
-                    report.append("No routed input reported yet.\\n")
+                    report.append("No routed input reported yet.\n")
                 } else {
-                    report.append("${route.productName} • device ID ${route.id} • type ${route.type}\\n")
-                    report.append("Rates: ${route.sampleRates?.joinToString() ?: "not specified"}\\n")
-                    report.append("Channels: ${route.channelCounts?.joinToString() ?: "not specified"}\\n")
+                    report.append("${route.productName} • device ID ${route.id} • type ${route.type}\n")
+                    report.append("Rates: ${route.sampleRates?.joinToString() ?: "not specified"}\n")
+                    report.append("Channels: ${route.channelCounts?.joinToString() ?: "not specified"}\n")
                 }
             } catch (error: Exception) {
-                report.append("Route query failed: ${error.message}\\n")
+                report.append("Route query failed: ${error.message}\n")
             }
         }
 
-        report.append("\\nIMPORTANT: listed microphones are hardware endpoints Android exposes; this does not mean the app records all of them simultaneously. Android/OEM routing decides the active microphone path.")
+        report.append("\nIMPORTANT: listed microphones are hardware endpoints Android exposes; this does not mean the app records all of them simultaneously. Android/OEM routing decides the active microphone path.")
         val view = TextView(this).apply {
             text = report.toString()
             textSize = 12f
