@@ -6,12 +6,12 @@
 
 **Architecture:** CameraX Preview supplies the RAW view; ImageAnalysis supplies current RGBA frames for both pixel transforms and snapshots. A small pure Kotlin pixel-processing helper makes low-light gamma and frame-difference thresholds testable. The Activity implements LifecycleOwner through LifecycleRegistry so CameraX stops/resumes with the Activity without rewriting the existing Activity base class or recorder flow.
 
-**Tech Stack:** Kotlin, Android SDK 35, CameraX 1.7.0, AndroidX Lifecycle (transitive CameraX lifecycle dependency), JUnit 4.13.2.
+**Tech Stack:** Kotlin, Android SDK 35, CameraX 1.5.3, AndroidX Lifecycle (transitive CameraX lifecycle dependency), JUnit 4.13.2.
 
 **Spec:** `docs/superpowers/specs/2027-01-01-optical-ir-sensor.md`
 
 ## Global Constraints
-- CameraX modules all use version `1.7.0`.
+- CameraX modules all use version `1.5.3`.
 - Camera starts only on explicit CAM ON and only after CAMERA permission is granted.
 - Use `ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888` and `STRATEGY_KEEP_ONLY_LATEST`.
 - Always close ImageProxy in `finally`.
@@ -55,7 +55,7 @@
 - Modify: `app/src/main/AndroidManifest.xml`
 - Modify: `app/src/main/java/com/retro/dr60/MainActivity.kt`
 
-- [ ] Add all four CameraX 1.7.0 dependencies and CAMERA permission.
+- [ ] Add all four CameraX 1.5.3 dependencies and CAMERA permission.
 - [ ] Mark `android.hardware.camera.any` optional.
 - [ ] Add a LifecycleRegistry-backed LifecycleOwner to the Activity with complete create/start/resume/pause/stop/destroy events.
 - [ ] Add CAM ON / OFF permission handling; keep camera disabled by default.
