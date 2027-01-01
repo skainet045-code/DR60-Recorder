@@ -882,9 +882,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         latestEarthFieldReady = false
         rotationMatrixReady = false
         filteredEarthFieldReady = false
-        sensorStatusLabel.text = if (magneticRegistered) {
-            if (rotationRegistered) "SCANNING • MAG + COMPASS" else "SCANNING • MAG ONLY"
-        } else "ERROR: NO MAGNETOMETER"
+        sensorStatusLabel.text = getString(
+            when {
+                !magneticRegistered -> R.string.sensor_status_no_magnetometer
+                rotationRegistered -> R.string.sensor_status_scanning_compass
+                else -> R.string.sensor_status_scanning_mag
+            }
+        )
         sensorEventLabel.text = if (magneticRegistered) getString(R.string.sensor_scan_live_calibrate) else getString(R.string.sensor_scan_missing)
         magneticBaselineLabel.text = if (magneticRegistered) getString(R.string.sensor_baseline_press) else getString(R.string.sensor_baseline_unavailable)
         addSensorLog(getString(if (magneticRegistered) R.string.sensor_log_scan_started else R.string.sensor_log_scan_failed))
@@ -1032,9 +1036,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     } else null
                     radarView.setDetection(dx, dy, deviation, active)
                     radarDirectionLabel.text = when {
-                        bearing == null -> "DIR: -- • FIELD STABLE"
-                        active -> String.format(Locale.US, "AZIMUTH: %.0f° %s • CHANGE %.2f µT", bearing, compassDirection(bearing), deviation)
-                        else -> String.format(Locale.US, "DIR: %.0f° %s • MONITORING", bearing, compassDirection(bearing))
+                        !rotationMatrixReady -> getString(R.string.sensor_direction_waiting_compass)
+                        bearing == null -> getString(R.string.radar_direction_stable)
+                        active -> String.format(Locale.getDefault(), getString(R.string.radar_direction_active), bearing, compassDirection(bearing), deviation)
+                        else -> String.format(Locale.getDefault(), getString(R.string.radar_direction_monitoring), bearing, compassDirection(bearing))
                     }
                     val now = SystemClock.elapsedRealtime()
                     if (active && now - lastMagneticEventAt >= 3000L) {
@@ -2171,8 +2176,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             canvas.drawRoundRect(box, dp(7).toFloat(), dp(7).toFloat(), borderPaint)
 
             smallPaint.textSize = dp(10).toFloat()
-            canvas.drawText(if (isRecording) "REC  ●" else if (isPlaying) "PLAY  ▶" else "STOP", dp(18).toFloat(), dp(25).toFloat(), smallPaint)
-            canvas.drawText(if (holdEnabled) "HOLD ON" else "HOLD OFF", width * 0.34f, dp(25).toFloat(), smallPaint)
+            canvas.drawText(resources.getString(when { isRecording -> R.string.lcd_rec; isPlaying -> R.string.lcd_play; else -> R.string.button_stop }), dp(18).toFloat(), dp(25).toFloat(), smallPaint)
+            canvas.drawText(resources.getString(if (holdEnabled) R.string.lcd_hold_on else R.string.lcd_hold_off), width * 0.34f, dp(25).toFloat(), smallPaint)
             val batteryText = resources.getString(R.string.battery_label) + " " + if (batteryPercent in 0..100) "$batteryPercent%" else "--"
             canvas.drawText(batteryText, width - dp(76).toFloat(), dp(25).toFloat(), smallPaint)
 
