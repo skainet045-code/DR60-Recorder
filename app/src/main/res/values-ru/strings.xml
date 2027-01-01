@@ -212,4 +212,7 @@
     <string name="sensor_log_calibration_failed">Калибровка не удалась: нет отсчётов</string>
     <string name="sensor_log_baseline_set">Базовый уровень компаса: %.1f мкТл</string>
     <string name="sensor_log_magnitude_change">Изменение модуля поля %.2f мкТл</string>
+    <string name="selected_recording_format">ВЫБРАНО: %1$s (%2$s)</string>
+    <string name="event_log_prefix">ЖУРНАЛ СОБЫТИЙ\n</string>
+    <string name="unknown_error">неизвестная ошибка</string>
 </resources>
