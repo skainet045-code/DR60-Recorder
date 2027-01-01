@@ -669,7 +669,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             } else requestCameraPermissionAndStart()
         }
         cameraActions.addView(cameraToggleButton, equalWeight())
-        cameraActions.addView(makeButton("SAVE ORIGINAL", Color.rgb(94, 91, 52), Color.WHITE) {
+        cameraActions.addView(makeButton("SAVE PHOTO", Color.rgb(94, 91, 52), Color.WHITE) {
             captureCameraSnapshot()
         }, equalWeight())
         cameraPanel.addView(cameraActions, fullWidth(48))
