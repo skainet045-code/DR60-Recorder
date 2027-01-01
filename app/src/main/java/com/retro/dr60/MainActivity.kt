@@ -242,6 +242,14 @@ class MainActivity : Activity(), SensorEventListener, LifecycleOwner {
         }
     }
 
+    private val opticalTelemetryTicker = object : Runnable {
+        override fun run() {
+            if (!opticalCameraEnabled || !::opticalTelemetryOverlay.isInitialized) return
+            opticalTelemetryOverlay.text = buildOpticalTelemetryText()
+            ui.postDelayed(this, 250L)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         cameraLifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
@@ -763,6 +771,7 @@ class MainActivity : Activity(), SensorEventListener, LifecycleOwner {
             return
         }
         calibrationStartedAt = SystemClock.elapsedRealtime()
+        currentMagneticDelta = 0f
         lastRadarBlipAt = 0L
         radarView.clearDetection()
         filteredEarthFieldReady = false
@@ -878,6 +887,7 @@ class MainActivity : Activity(), SensorEventListener, LifecycleOwner {
                     val dx = ex - baselineX
                     val dy = ey - baselineY
                     val deviation = kotlin.math.sqrt(dx * dx + dy * dy)
+                    currentMagneticDelta = deviation
                     magneticGraph.addSample(deviation)
                     magneticBaselineLabel.text = String.format(Locale.US, "HORIZONTAL VECTOR Δ: %.2f µT", deviation)
                     val candidate = deviation >= 4.5f
@@ -1166,6 +1176,17 @@ class MainActivity : Activity(), SensorEventListener, LifecycleOwner {
             } else {
                 pendingPermissionStart = false
                 toast("Разрешение на микрофон не предоставлено")
+            }
+        } else if (requestCode == REQUEST_CAMERA) {
+            val granted = grantResults.isNotEmpty() &&
+                grantResults[0] == PackageManager.PERMISSION_GRANTED
+            val shouldStartCamera = opticalPermissionPending
+            opticalPermissionPending = false
+            if (granted && shouldStartCamera) {
+                startOpticalCamera()
+            } else if (::opticalStatusLabel.isInitialized) {
+                opticalStatusLabel.text = "CAMERA PERMISSION DENIED • VIEWFINDER OFF"
+                toast("Разрешение на камеру не предоставлено")
             }
         }
     }
@@ -1606,6 +1627,7 @@ class MainActivity : Activity(), SensorEventListener, LifecycleOwner {
 
     companion object {
         private const val REQUEST_AUDIO = 501
+        private const val REQUEST_CAMERA = 502
         private const val INPUT_SAMPLE_RATE = 48000
     }
 
