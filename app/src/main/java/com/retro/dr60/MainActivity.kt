@@ -35,6 +35,8 @@ import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import android.graphics.drawable.GradientDrawable
 import java.io.File
 import java.io.RandomAccessFile
@@ -223,11 +225,15 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(dp(16), dp(12), dp(16), dp(22))
         }
         page.addView(column)
-        page.setOnApplyWindowInsetsListener { _, insets ->
-            val topInset = insets.systemWindowInsetTop
-            val bottomInset = insets.systemWindowInsetBottom
-            column.setPadding(dp(16), dp(12) + topInset, dp(16), dp(22) + bottomInset)
-            insets
+        ViewCompat.setOnApplyWindowInsetsListener(page) { _, windowInsets ->
+            val systemBars = windowInsets.getInsets(WindowInsetsCompat.Type.systemBars())
+            column.setPadding(
+                dp(16),
+                dp(12) + systemBars.top,
+                dp(16),
+                dp(22) + systemBars.bottom
+            )
+            windowInsets
         }
 
         val brand = TextView(this).apply {
@@ -468,7 +474,7 @@ class MainActivity : Activity(), SensorEventListener {
         }
         column.addView(note, fullWidth(48))
         setContentView(page)
-        page.post { page.requestApplyInsets() }
+        ViewCompat.requestApplyInsets(page)
     }
 
     private fun buildInterfaceModeRefresh() {
@@ -659,29 +665,30 @@ class MainActivity : Activity(), SensorEventListener {
                 } else if (baselineReady) {
                     // Magnitude of the magnetic vector is invariant to handset rotation.
                     val currentMagnitude = kotlin.math.sqrt(ex * ex + ey * ey + ez * ez)
-                    val deviation = abs(currentMagnitude - baselineMagnitude)
+                    // Use the calibrated horizontal vector as the radar displacement.
+                    // In world coordinates X points east and Y points north.
+                    val dx = ex - baselineX
+                    val dy = ey - baselineY
+                    val deviation = kotlin.math.sqrt(dx * dx + dy * dy)
                     magneticGraph.addSample(deviation)
-                    magneticBaselineLabel.text = String.format(Locale.US, "ROTATION-COMPENSATED: %.2f µT Δ", deviation)
+                    magneticBaselineLabel.text = String.format(Locale.US, "HORIZONTAL VECTOR Δ: %.2f µT", deviation)
                     val candidate = deviation >= 4.5f
                     if (candidate) consecutiveMagneticHits++ else consecutiveMagneticHits = 0
                     val active = consecutiveMagneticHits >= 3
                     if (!candidate && deviation < 3.0f) {
+                        baselineX += dx * 0.002f
+                        baselineY += dy * 0.002f
+                        baselineZ += (ez - baselineZ) * 0.002f
                         baselineMagnitude += (currentMagnitude - baselineMagnitude) * 0.002f
                     }
-                    // Android's rotation matrix maps the magnetic vector into world
-                    // coordinates: X=east, Y=magnetic north, Z=up. Derive a real
-                    // horizontal magnetic bearing only when orientation data is live.
-                    val bearing = if (rotationMatrixReady) {
-                        val horizontal = kotlin.math.sqrt(ex * ex + ey * ey)
-                        if (horizontal >= 1.0f) {
-                            ((Math.toDegrees(kotlin.math.atan2(ex.toDouble(), ey.toDouble())) + 360.0) % 360.0).toFloat()
-                        } else null
+                    val bearing = if (deviation >= 0.15f) {
+                        ((Math.toDegrees(kotlin.math.atan2(dx.toDouble(), dy.toDouble())) + 360.0) % 360.0).toFloat()
                     } else null
-                    radarView.setDetection(bearing, deviation)
+                    radarView.setDetection(dx, dy, deviation)
                     radarDirectionLabel.text = when {
-                        bearing == null -> "FIELD CHANGE • NO COMPASS BEARING • %.2f µT".format(Locale.US, deviation)
-                        active -> String.format(Locale.US, "MAG BEARING %.0f° • FIELD CHANGE %.2f µT", bearing, deviation)
-                        else -> String.format(Locale.US, "MAGNETIC BEARING %.0f° • MONITORING", bearing)
+                        bearing == null -> "DIR: -- • FIELD STABLE"
+                        active -> String.format(Locale.US, "AZIMUTH: %.0f° %s • CHANGE %.2f µT", bearing, compassDirection(bearing), deviation)
+                        else -> String.format(Locale.US, "DIR: %.0f° %s • MONITORING", bearing, compassDirection(bearing))
                     }
                     val now = SystemClock.elapsedRealtime()
                     if (active && now - lastMagneticEventAt >= 3000L) {
@@ -1906,18 +1913,21 @@ private class MagneticRadarView(context: android.content.Context) : View(context
         color = Color.rgb(255, 190, 75)
         style = Paint.Style.FILL
     }
-    private var bearing: Float? = null
+    private var deltaX = 0f
+    private var deltaY = 0f
     private var strength = 0f
     private var hasReading = false
     private val density = resources.displayMetrics.density
-    fun setDetection(direction: Float?, value: Float) {
-        bearing = direction
+    fun setDetection(x: Float, y: Float, value: Float) {
+        deltaX = x
+        deltaY = y
         strength = value.coerceAtLeast(0f)
         hasReading = true
         invalidate()
     }
     fun clearDetection() {
-        bearing = null
+        deltaX = 0f
+        deltaY = 0f
         strength = 0f
         hasReading = false
         invalidate()
@@ -1939,38 +1949,32 @@ private class MagneticRadarView(context: android.content.Context) : View(context
             canvas.drawText("NO LIVE READING", cx-48f, cy+5f, text)
             return
         }
-        val activeBearing = bearing
-        if (activeBearing != null) {
-            val rad = Math.toRadians(activeBearing.toDouble())
-            val dist = radius * (0.48f + (strength/40f).coerceIn(0f,0.48f))
-            val dx = kotlin.math.sin(rad).toFloat()
-            val dy = -kotlin.math.cos(rad).toFloat()
-            val x = cx + dx * dist
-            val y = cy + dy * dist
-            canvas.drawLine(cx, cy, x, y, arrowLine)
-            val headLength = 13f * density
-            val headWidth = 7f * density
-            val baseX = x - dx * headLength
-            val baseY = y - dy * headLength
-            val perpX = -dy
-            val perpY = dx
-            val head = android.graphics.Path().apply {
-                moveTo(x, y)
-                lineTo(baseX + perpX * headWidth, baseY + perpY * headWidth)
-                lineTo(baseX - perpX * headWidth, baseY - perpY * headWidth)
-                close()
-            }
-            canvas.drawPath(head, arrowHead)
-            canvas.drawCircle(cx, cy, 4f * density, blip)
-            canvas.drawCircle(x, y, 4f * density, blip)
-        } else {
-            // Without a fresh rotation-vector sample, show magnitude only;
-            // never invent a direction.
-            val markerRadius = (5f + (strength / 4.5f).coerceIn(0f, 3f) * 2f) * density
-            canvas.drawCircle(cx, cy, markerRadius, blip)
-            canvas.drawText(String.format(Locale.US, "Δ %.2f µT", strength), cx-34f, cy+radius*0.62f, text)
-            canvas.drawText("NO DIRECTION DATA", cx-53f, cy+radius*0.78f, text)
+        // Scale horizontal vector displacement to the radar and clamp it inside
+        // the outer ring. Screen Y is inverted relative to north-positive Y.
+        val scale = radius * 0.78f / 4.5f
+        var offsetX = deltaX * scale
+        var offsetY = -deltaY * scale
+        val distance = kotlin.math.sqrt(offsetX * offsetX + offsetY * offsetY)
+        val maxDistance = radius * 0.88f
+        if (distance > maxDistance && distance > 0f) {
+            val factor = maxDistance / distance
+            offsetX *= factor
+            offsetY *= factor
         }
+        val x = cx + offsetX
+        val y = cy + offsetY
+        canvas.drawLine(cx, cy, x, y, arrowLine)
+        canvas.drawCircle(cx, cy, 3.5f * density, grid)
+        canvas.drawCircle(x, y, (5f + (strength / 4.5f).coerceIn(0f, 2f)) * density, blip)
+        val bearing = if (strength >= 0.15f) {
+            ((Math.toDegrees(kotlin.math.atan2(deltaX.toDouble(), deltaY.toDouble())) + 360.0) % 360.0).toFloat()
+        } else null
+        val directionText = bearing?.let {
+            val names = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+            names[((it + 22.5f) / 45f).toInt() % 8]
+        } ?: "--"
+        canvas.drawText(String.format(Locale.US, "AZ %.0f° %s", bearing ?: 0f, directionText), cx - 43f * density, cy + radius * 0.72f, text)
+        canvas.drawText(String.format(Locale.US, "Δ %.2f µT", strength), cx - 34f * density, cy + radius * 0.86f, text)
     }
 }
 private class MagneticGraphView(context: android.content.Context) : View(context) {
