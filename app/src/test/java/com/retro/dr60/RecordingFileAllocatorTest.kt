@@ -65,6 +65,21 @@ class RecordingFileAllocatorTest {
         assertEquals(61_704L, output.length())
     }
 
+    @Test
+    fun adpcmFileSizeEstimateMatchesFiveSecondWideRecording() {
+        assertEquals(120_000L, 24_000L * 5L)
+        assertEquals(61_704L, WavAdpcmContract.estimatedFileBytes(120_000L))
+        assertEquals(60L, WavAdpcmContract.estimatedFileBytes(0L))
+    }
+
+    @Test
+    fun formatsUnknownMicrophoneSensitivitySentinels() {
+        assertEquals(MicrophoneMetadataFormatter.UNKNOWN_TEXT, MicrophoneMetadataFormatter.formatDb(-Float.MAX_VALUE))
+        assertEquals(MicrophoneMetadataFormatter.UNKNOWN_TEXT, MicrophoneMetadataFormatter.formatDb(-1000f))
+        assertEquals(MicrophoneMetadataFormatter.UNKNOWN_TEXT, MicrophoneMetadataFormatter.formatDb(Float.NaN))
+        assertEquals("12.5", MicrophoneMetadataFormatter.formatDb(12.5f))
+    }
+
     private fun readFourCc(raf: RandomAccessFile): String {
         val bytes = ByteArray(4)
         raf.readFully(bytes)
