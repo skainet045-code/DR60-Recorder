@@ -4,9 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.pm.PackageManager
+import android.content.Intent
 import kotlin.math.pow
 import java.util.concurrent.Executors
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.camera.view.PreviewView
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.core.Preview
@@ -139,12 +141,16 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var cameraPermissionLauncher: ActivityResultLauncher<String>
     @Volatile private var cameraMode = CameraMode.RAW
     private var previousCameraLuma: ByteArray? = null
+    @Volatile private var latestProcessedCameraBitmap: Bitmap? = null
     private lateinit var cameraPreview: PreviewView
     private lateinit var cameraProcessedImage: ImageView
     private lateinit var cameraTelemetryLabel: TextView
     private lateinit var cameraStatusOverlay: TextView
     private lateinit var cameraToggleButton: Button
     private var latestMagneticDeviation = 0f
+    private var currentUiPage = 0
+    private lateinit var uiPages: List<ScrollView>
+    private lateinit var pageDots: TextView
 
     private lateinit var sensorManager: SensorManager
     private var sensorScanActive = false
@@ -592,7 +598,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(sensorNote, fullWidth(68))
 
 
-        column.addView(caption(getString(R.string.camera_panel)), fullWidth(30))
+        val cameraPageStart = caption(getString(R.string.camera_panel))
+        column.addView(cameraPageStart, fullWidth(30))
         val cameraPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -647,6 +654,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             ) {
                 cameraMode = option
                 previousCameraLuma = null
+        latestProcessedCameraBitmap?.recycle()
+        latestProcessedCameraBitmap = null
                 cameraProcessedImage.visibility = if (cameraEnabled && option != CameraMode.RAW) View.VISIBLE else View.GONE
                 if (option == CameraMode.RAW) cameraProcessedImage.setImageBitmap(null)
             }, equalWeight())
@@ -660,7 +669,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             } else requestCameraPermissionAndStart()
         }
         cameraActions.addView(cameraToggleButton, equalWeight())
-        cameraActions.addView(makeButton(getString(R.string.snapshot), Color.rgb(94, 91, 52), Color.WHITE) {
+        cameraActions.addView(makeButton("SAVE PHOTO", Color.rgb(94, 91, 52), Color.WHITE) {
             captureCameraSnapshot()
         }, equalWeight())
         cameraPanel.addView(cameraActions, fullWidth(48))
@@ -674,7 +683,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         cameraPanel.addView(cameraNote, fullWidth(42))
         column.addView(cameraPanel, fullWidth(0))
 
-        val playbackHeader = horizontalRow()
+        val playbackPageStart = horizontalRow()
+        val playbackHeader = playbackPageStart
         playbackHeader.addView(caption(getString(R.string.playback_position)), LinearLayout.LayoutParams(0, dp(38), 1f))
         playbackTimeLabel = TextView(this).apply {
             text = "00:00 / --:--"
@@ -719,6 +729,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(selectedLabel, fullWidth(34))
 
+        val shareRecordingButton = makeButton(
+            "SHARE RECORDING",
+            Color.rgb(65, 91, 73),
+            Color.WHITE
+        ) {
+            shareSelectedRecording()
+        }
+        column.addView(shareRecordingButton, fullWidth(46))
+
         val listTitle = caption(getString(R.string.recordings))
         column.addView(listTitle, fullWidth(28))
         filesContainer = LinearLayout(this).apply {
@@ -762,8 +781,194 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(serviceDiagnostics, serviceParams)
 
-        setContentView(page)
-        ViewCompat.requestApplyInsets(page)
+        // Split the existing controls into three independent, vertically scrollable pages.
+        // Keep the existing views and listeners intact; only their containers change.
+        val originalChildren = (0 until column.childCount).map { column.getChildAt(it) }
+        val pageColumns = List(3) {
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(16), dp(12), dp(16), dp(40))
+            }
+        }
+        pageColumns[1].addView(pageHeading("MAGNETIC SONAR", "REAL SENSOR SCANNER"))
+        pageColumns[2].addView(pageHeading("CAMERA SYSTEM", "RAW • LOW-LIGHT • MOTION"))
+
+        var destinationPage = 0
+        originalChildren.forEach { child ->
+            when (child) {
+                scannerTitle -> destinationPage = 1
+                cameraPageStart -> destinationPage = 2
+                playbackPageStart -> destinationPage = 0
+            }
+            column.removeView(child)
+            pageColumns[destinationPage].addView(child)
+        }
+
+        val pageScrolls = pageColumns.map { pageColumn ->
+            ScrollView(this).apply {
+                setBackgroundColor(Color.rgb(48, 51, 54))
+                isFillViewport = true
+                isVerticalScrollBarEnabled = false
+                addView(pageColumn)
+                ViewCompat.setOnApplyWindowInsetsListener(this) { _, windowInsets ->
+                    val statusBarInset = windowInsets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+                    val navigationBarInset = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+                    pageColumn.setPadding(
+                        dp(16),
+                        dp(12) + statusBarInset,
+                        dp(16),
+                        dp(40) + navigationBarInset
+                    )
+                    windowInsets
+                }
+            }
+        }
+        uiPages = pageScrolls
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(48, 51, 54))
+        }
+        val swipeHost = SwipeHost(this) { delta ->
+            showUiPage(currentUiPage + delta)
+        }
+        val pageFrame = FrameLayout(this)
+        pageScrolls.forEachIndexed { index, scroll ->
+            pageFrame.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+            scroll.visibility = if (index == currentUiPage) View.VISIBLE else View.GONE
+        }
+        swipeHost.addView(pageFrame, FrameLayout.LayoutParams(-1, -1))
+        root.addView(swipeHost, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val pageNavigation = horizontalRow()
+        val pageNames = listOf("1  EVP", "2  SONAR", "3  CAMERA")
+        pageNames.forEachIndexed { index, label ->
+            pageNavigation.addView(
+                makeButton(label, Color.rgb(55, 86, 63), Color.rgb(205, 235, 205)) {
+                    showUiPage(index)
+                },
+                equalWeight()
+            )
+        }
+        pageDots = TextView(this).apply {
+            textSize = 10f
+            letterSpacing = 0.18f
+            gravity = Gravity.CENTER
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.rgb(184, 255, 142))
+            setPadding(0, dp(2), 0, dp(5))
+        }
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(3), dp(12), dp(4))
+            setBackgroundColor(Color.rgb(35, 40, 38))
+            addView(pageNavigation, fullWidth(43))
+            addView(pageDots, fullWidth(18))
+        }
+        root.addView(footer, LinearLayout.LayoutParams(-1, -2))
+
+        // Android edge-to-edge: reserve the system navigation-bar area below
+        // the page switcher so the footer never covers the app or system UI.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, windowInsets ->
+            val navigationBarInset = windowInsets.getInsets(
+                WindowInsetsCompat.Type.navigationBars()
+            ).bottom
+            footer.setPadding(
+                dp(12),
+                dp(3),
+                dp(12),
+                dp(4) + navigationBarInset
+            )
+            windowInsets
+        }
+
+        setContentView(root)
+        ViewCompat.requestApplyInsets(root)
+        showUiPage(currentUiPage)
+    }
+
+    private fun pageHeading(title: String, subtitle: String): View {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(10))
+            addView(TextView(this@MainActivity).apply {
+                text = title
+                textSize = 21f
+                letterSpacing = 0.12f
+                gravity = Gravity.CENTER
+                typeface = Typeface.create("monospace", Typeface.BOLD)
+                setTextColor(Color.rgb(184, 255, 142))
+            }, fullWidth(36))
+            addView(TextView(this@MainActivity).apply {
+                text = subtitle
+                textSize = 9f
+                letterSpacing = 0.12f
+                gravity = Gravity.CENTER
+                typeface = Typeface.MONOSPACE
+                setTextColor(Color.rgb(155, 190, 160))
+            }, fullWidth(22))
+        }
+    }
+
+    private fun showUiPage(index: Int) {
+        if (!::uiPages.isInitialized || !::pageDots.isInitialized) return
+        currentUiPage = index.coerceIn(0, uiPages.lastIndex)
+        uiPages.forEachIndexed { pageIndex, page ->
+            page.visibility = if (pageIndex == currentUiPage) View.VISIBLE else View.GONE
+        }
+        pageDots.text = when (currentUiPage) {
+            0 -> "●  ○  ○     SWIPE LEFT / RIGHT"
+            1 -> "○  ●  ○     SWIPE LEFT / RIGHT"
+            else -> "○  ○  ●     SWIPE LEFT / RIGHT"
+        }
+    }
+
+    private inner class SwipeHost(
+        context: android.content.Context,
+        private val onSwipe: (Int) -> Unit
+    ) : FrameLayout(context) {
+        private var downX = 0f
+        private var downY = 0f
+        private var swipeDetected = false
+
+        override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    swipeDetected = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (kotlin.math.abs(dx) > dp(14) && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.25f) {
+                        swipeDetected = true
+                        return true
+                    }
+                }
+            }
+            return super.onInterceptTouchEvent(event)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_UP -> {
+                    if (swipeDetected) {
+                        val dx = event.x - downX
+                        if (kotlin.math.abs(dx) > dp(55)) onSwipe(if (dx < 0f) 1 else -1)
+                    }
+                    swipeDetected = false
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    swipeDetected = false
+                    return true
+                }
+            }
+            return swipeDetected || super.onTouchEvent(event)
+        }
     }
 
     private fun buildInterfaceModeRefresh() {
@@ -1185,6 +1390,35 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         lcd.invalidate()
     }
 
+    private fun shareSelectedRecording() {
+        if (recording || recordThread?.isAlive == true) {
+            toast("STOP RECORDING BEFORE SHARING")
+            return
+        }
+        val file = selectedFile
+        if (file == null || !file.exists() || !file.isFile || file.length() <= 0L) {
+            toast("SELECT A SAVED RECORDING FIRST")
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                file
+            )
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "audio/wav"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = android.content.ClipData.newUri(contentResolver, file.name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(sendIntent, "Share recording"))
+        } catch (error: Exception) {
+            Log.e("GHOST_HUNTER", "Could not share recording", error)
+            toast("SHARING FAILED: " + (error.message ?: "unknown error"))
+        }
+    }
+
     private fun fileSizeLabel(file: File): String {
         val kb = file.length() / 1024L
         return kb.toString() + " KB"
@@ -1587,6 +1821,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         runOnUiThread {
             if (cameraEnabled && cameraMode == selected && ::cameraProcessedImage.isInitialized) {
+                val savedFrame = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                latestProcessedCameraBitmap?.recycle()
+                latestProcessedCameraBitmap = savedFrame
                 cameraProcessedImage.setImageBitmap(bitmap)
                 cameraProcessedImage.visibility = View.VISIBLE
             } else bitmap.recycle()
@@ -1602,36 +1839,59 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun captureCameraSnapshot() {
-        val capture = imageCapture
-        if (!cameraEnabled || capture == null) {
+        if (!cameraEnabled || imageCapture == null) {
             toast(getString(R.string.turn_camera_on_for_snapshot))
             return
         }
+        val selectedMode = cameraMode
         val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(java.util.Date())
         val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(java.util.Date())
         val metadata = String.format(Locale.US,
-            "GHOST HUNTER SNAPSHOT\nTime: %s\nMagnetic deviation: %.2f µT\nAudio input level: %d%%\nCamera mode: %s\nSoftware enhancement of visible camera data; not thermal imaging.",
-            time, latestMagneticDeviation, (inputLevel * 100f).toInt().coerceIn(0, 100), cameraMode.label)
+            "GHOST HUNTER PHOTO\\nTime: %s\\nCamera mode: %s\\nMagnetic deviation: %.2f µT\\nAudio input level: %d%%\\nSaved using the selected in-app camera display mode.",
+            time, selectedMode.label, latestMagneticDeviation, (inputLevel * 100f).toInt().coerceIn(0, 100))
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "GHOST_HUNTER_$stamp.jpg")
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
             put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/GhostHunter")
             put(MediaStore.Images.Media.DESCRIPTION, metadata)
         }
-        val options = ImageCapture.OutputFileOptions.Builder(
-            contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
-        ).build()
-        capture.takePicture(options, ContextCompat.getMainExecutor(this),
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                    addInvestigationLog("SNAPSHOT", "Camera snapshot saved: GHOST_HUNTER_$stamp.jpg")
-                    toast(getString(R.string.snapshot_saved))
-                }
-                override fun onError(exception: ImageCaptureException) {
-                    Log.e("GHOST_HUNTER", "Snapshot failed", exception)
-                    toast(getString(R.string.snapshot_failed, exception.message ?: "camera error"))
-                }
-            })
+        if (selectedMode == CameraMode.RAW) {
+            val capture = imageCapture ?: return
+            val options = ImageCapture.OutputFileOptions.Builder(contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values).build()
+            capture.takePicture(options, ContextCompat.getMainExecutor(this),
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                        addInvestigationLog("SNAPSHOT", "RAW photo saved: GHOST_HUNTER_$stamp.jpg")
+                        toast(getString(R.string.snapshot_saved))
+                    }
+                    override fun onError(exception: ImageCaptureException) {
+                        Log.e("GHOST_HUNTER", "RAW snapshot failed", exception)
+                        toast(getString(R.string.snapshot_failed, exception.message ?: "camera error"))
+                    }
+                })
+            return
+        }
+        val frame = latestProcessedCameraBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+        if (frame == null || frame.isRecycled) {
+            toast("WAIT FOR THE PROCESSED CAMERA IMAGE")
+            return
+        }
+        try {
+            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Could not create gallery item")
+            val output = contentResolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Could not open gallery item")
+            output.use { stream ->
+                if (!frame.compress(Bitmap.CompressFormat.JPEG, 95, stream)) throw IllegalStateException("JPEG encoding failed")
+            }
+            addInvestigationLog("SNAPSHOT", selectedMode.label + " photo saved: GHOST_HUNTER_" + stamp + ".jpg")
+            toast(getString(R.string.snapshot_saved))
+        } catch (error: Exception) {
+            Log.e("GHOST_HUNTER", "Processed snapshot failed", error)
+            toast(getString(R.string.snapshot_failed, error.message ?: "save error"))
+        } finally {
+            frame.recycle()
+        }
     }
 
     private fun createAudioRecord(): AudioRecord? {
