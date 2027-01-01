@@ -831,7 +831,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     val bearing = if (deviation >= 0.15f) {
                         ((Math.toDegrees(kotlin.math.atan2(dx.toDouble(), dy.toDouble())) + 360.0) % 360.0).toFloat()
                     } else null
-                    radarView.setDetection(dx, dy, deviation)
+                    radarView.setDetection(dx, dy, deviation, active)
                     radarDirectionLabel.text = when {
                         bearing == null -> "DIR: -- • FIELD STABLE"
                         active -> String.format(Locale.US, "AZIMUTH: %.0f° %s • CHANGE %.2f µT", bearing, compassDirection(bearing), deviation)
@@ -2225,11 +2225,11 @@ private class MagneticRadarView(context: android.content.Context) : View(context
         super.onDetachedFromWindow()
     }
 
-    fun setDetection(x: Float, y: Float, value: Float) {
+    fun setDetection(x: Float, y: Float, value: Float, anomalyConfirmed: Boolean) {
         live = true
         currentDeviation = value.coerceAtLeast(0f)
         val now = SystemClock.elapsedRealtime()
-        if (value >= 5.5f && now - lastEventAt >= 650L) {
+        if (anomalyConfirmed && value >= 5.5f && now - lastEventAt >= 650L) {
             val angle = kotlin.math.atan2(x, -y)
             val normalizedRadius = 0.30f + (value / 24f).coerceIn(0f, 1f) * 0.58f
             anomalies.add(Anomaly(angle, normalizedRadius, value, now))
