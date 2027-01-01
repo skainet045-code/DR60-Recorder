@@ -5,6 +5,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -13,7 +14,7 @@ import java.util.concurrent.Executors
 class RecordingFileStoreTest {
     @Test
     fun foldersHaveIndependentSequencesAndNeverOverwrite() {
-        val root = createTempDir(prefix = "ghost-hunter-folders-")
+        val root = Files.createTempDirectory("ghost-hunter-folders-").toFile()
         try {
             val store = RecordingFileStore(root)
             val a1 = store.createNextFile("A")
@@ -35,7 +36,7 @@ class RecordingFileStoreTest {
 
     @Test
     fun concurrentAllocationsReserveDistinctFiles() {
-        val root = createTempDir(prefix = "ghost-hunter-concurrent-")
+        val root = Files.createTempDirectory("ghost-hunter-concurrent-").toFile()
         try {
             val store = RecordingFileStore(root)
             val executor = Executors.newFixedThreadPool(8)
@@ -44,7 +45,7 @@ class RecordingFileStoreTest {
             repeat(24) {
                 executor.submit {
                     start.await()
-                    results.add(store.createNextFile("B"))
+                    results.add(RecordingFileStore(root).createNextFile("B"))
                 }
             }
             start.countDown()
