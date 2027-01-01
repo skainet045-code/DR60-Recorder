@@ -197,12 +197,12 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 sensorStatusLabel.text = getString(R.string.sensor_no_live_data)
                 sensorEventLabel.text = getString(R.string.sensor_data_stale)
                 radarView.clearDetection()
-                addSensorLog("Warning: no fresh magnetometer samples")
+                addSensorLog(getString(R.string.sensor_log_no_samples))
             } else if (!stale && magneticDataStale) {
                 magneticDataStale = false
                 sensorStatusLabel.text = getString(R.string.sensor_data_restored)
                 sensorEventLabel.text = getString(R.string.sensor_live_restored)
-                addSensorLog("Live magnetometer data restored")
+                addSensorLog(getString(R.string.sensor_log_data_restored))
             }
             ui.postDelayed(this, 1000L)
         }
@@ -883,7 +883,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         } else "ERROR: NO MAGNETOMETER"
         sensorEventLabel.text = if (magneticRegistered) getString(R.string.sensor_scan_live_calibrate) else getString(R.string.sensor_scan_missing)
         magneticBaselineLabel.text = if (magneticRegistered) getString(R.string.sensor_baseline_press) else getString(R.string.sensor_baseline_unavailable)
-        addSensorLog(if (magneticRegistered) "Scan started" else "Scan failed: no magnetometer")
+        addSensorLog(getString(if (magneticRegistered) R.string.sensor_log_scan_started else R.string.sensor_log_scan_failed))
         if (!magneticRegistered) {
             sensorManager.unregisterListener(this)
             sensorScanActive = false
@@ -907,7 +907,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         baselineReady = false
         magneticBaselineLabel.text = getString(R.string.sensor_calibrating)
         sensorEventLabel.text = getString(R.string.sensor_collecting_background)
-        addSensorLog("20s calibration started")
+        addSensorLog(getString(R.string.sensor_log_calibration_started))
         ui.removeCallbacks(calibrationTicker)
         ui.post(calibrationTicker)
     }
@@ -920,7 +920,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             baselineReady = false
             magneticBaselineLabel.text = getString(R.string.sensor_calibration_failed)
             sensorEventLabel.text = getString(R.string.sensor_no_mag_samples)
-            addSensorLog("Calibration failed: no samples")
+            addSensorLog(getString(R.string.sensor_log_calibration_failed))
             return
         }
         baselineX = (calibrationX / calibrationCount).toFloat()
@@ -932,7 +932,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         sensorEventLabel.text = getString(R.string.sensor_baseline_calibrated)
         radarDirectionLabel.text = getString(if (rotationMatrixReady) R.string.sensor_direction_monitoring else R.string.sensor_direction_waiting_compass)
         radarView.clearDetection()
-        addSensorLog(String.format(Locale.US, "Compass baseline set: %.1f µT", baselineMagnitude))
+        addSensorLog(String.format(Locale.getDefault(), getString(R.string.sensor_log_baseline_set), baselineMagnitude))
     }
 
     private fun stopSensorScan() {
@@ -1035,7 +1035,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     val now = SystemClock.elapsedRealtime()
                     if (active && now - lastMagneticEventAt >= 3000L) {
                         sensorEventLabel.text = String.format(Locale.getDefault(), getString(R.string.sensor_field_change), deviation)
-                        addSensorLog(String.format(Locale.US, "Magnitude change %.2f µT", deviation))
+                        addSensorLog(String.format(Locale.getDefault(), getString(R.string.sensor_log_magnitude_change), deviation))
                         lastMagneticEventAt = now
                     }
                 } else {
@@ -1654,7 +1654,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         capture.takePicture(options, ContextCompat.getMainExecutor(this),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                    addInvestigationLog("SNAPSHOT", "Camera snapshot saved: GHOST_HUNTER_$stamp.jpg")
+                    addInvestigationLog(getString(R.string.event_type_snapshot), getString(R.string.event_snapshot_saved, "GHOST_HUNTER_$stamp.jpg"))
                     toast(getString(R.string.camera_snapshot_saved))
                 }
                 override fun onError(exception: ImageCaptureException) {
@@ -1744,7 +1744,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         recordingStartedAt = SystemClock.elapsedRealtime()
         recording = true
         lcd.isRecording = true
-        addInvestigationLog("REC START", "Manual recording started", target)
+        addInvestigationLog(getString(R.string.event_type_record_start), getString(R.string.event_record_started), target)
         refreshFiles()
 
         try {
@@ -1800,7 +1800,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                                 if (capture.started) {
                                     ui.post {
                                         if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = getString(R.string.auto_capture_detected)
-                                        addInvestigationLog("EVP DETECTED", "Audio level trigger; buffering clip")
+                                        addInvestigationLog(getString(R.string.event_type_evp_detected), getString(R.string.event_evp_detected))
                                     }
                                 }
                                 val clip = capture.completed
@@ -1822,7 +1822,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                                         }
                                         ui.post {
                                             if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = getString(R.string.auto_capture_saved, eventFile.name)
-                                            addInvestigationLog("EVP AUTO", "Automatic audio event saved", eventFile)
+                                            addInvestigationLog(getString(R.string.event_type_evp_auto), getString(R.string.event_evp_saved), eventFile)
                                             refreshFiles()
                                             toast(getString(R.string.auto_capture_saved, eventFile.name))
                                         }
@@ -1871,11 +1871,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     recordedMillis = capturedDurationMillis
                     if (wavFinalized) {
                         selectedFile = target
-                        addInvestigationLog("REC SAVED", "Manual recording saved", target)
+                        addInvestigationLog(getString(R.string.event_type_record_saved), getString(R.string.event_record_saved), target)
                         toast(getString(R.string.recording_saved_selected, target.name))
                     } else {
                         if (selectedFile == target) selectedFile = null
-                        addInvestigationLog("REC ERROR", "WAV finalization failed")
+                        addInvestigationLog(getString(R.string.event_type_record_error), getString(R.string.event_record_error))
                         toast(getString(R.string.recording_finalize_failed))
                     }
                     playbackData = null
