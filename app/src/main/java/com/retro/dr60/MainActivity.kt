@@ -78,7 +78,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 class MainActivity : ComponentActivity(), SensorEventListener {
 
     private enum class CameraMode(val label: String) {
-        RAW("RAW"), LOW_LIGHT("IR / LOW-LIGHT BOOST"), MOTION("MOTION / LIGHT DIFF")
+        RAW("RAW"), LOW_LIGHT("IR BOOST"), MOTION("MOTION")
     }
 
     private enum class PlaybackEnhancement(val label: String) {
