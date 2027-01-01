@@ -23,6 +23,10 @@ class ImaAdpcmWaveTest {
                 writer.writeSamples(samples, samples.size)
                 writer.finish()
 
+                val metadata = ImaAdpcmWaveReader.readMetadata(file)
+                assertEquals("metadata sample rate $sampleRate", sampleRate, metadata.sampleRate)
+                assertEquals("metadata duration $sampleRate", samples.size, metadata.sampleCount)
+
                 val decoded = ImaAdpcmWaveReader.decode(file)
                 assertEquals("sample rate $sampleRate", sampleRate, decoded.sampleRate)
                 assertEquals("sample count $sampleRate", samples.size, decoded.samples.size)
