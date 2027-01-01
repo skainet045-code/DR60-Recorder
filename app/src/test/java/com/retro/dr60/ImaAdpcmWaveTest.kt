@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.sin
@@ -11,7 +12,7 @@ import kotlin.math.sin
 class ImaAdpcmWaveTest {
     @Test
     fun fiveSecondFilesKeepTheirDeclaredRateDurationAndBlockSize() {
-        val root = createTempDir(prefix = "ghost-hunter-wav-")
+        val root = Files.createTempDirectory("ghost-hunter-wav-").toFile()
         try {
             listOf(4_000, 6_000, 24_000).forEach { sampleRate ->
                 val samples = ShortArray(sampleRate * 5) { index ->
