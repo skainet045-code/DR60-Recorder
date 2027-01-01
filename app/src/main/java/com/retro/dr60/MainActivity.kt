@@ -1265,6 +1265,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 if (path.isNotBlank()) {
                     isClickable = true
                     setOnClickListener {
+                        if (recording || recordThread?.isAlive == true) {
+                            toast(getString(R.string.stop_recording_first))
+                            return@setOnClickListener
+                        }
                         val file = File(rootFolder(), path)
                         if (file.exists()) {
                             stopPlayback()
@@ -1510,13 +1514,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         try { cameraProvider?.unbindAll() } catch (error: Exception) { Log.w("GHOST_HUNTER", "Camera stop warning", error) }
         imageCapture = null
         previousCameraLuma = null
-        if (::cameraToggleButton.isInitialized) cameraToggleButton.text = "CAM ON"
+        if (::cameraToggleButton.isInitialized) cameraToggleButton.text = getString(R.string.camera_button_on)
         if (::cameraPreview.isInitialized) cameraPreview.visibility = View.GONE
         if (::cameraProcessedImage.isInitialized) {
             cameraProcessedImage.setImageBitmap(null)
             cameraProcessedImage.visibility = View.GONE
         }
-        if (::cameraStatusOverlay.isInitialized) cameraStatusOverlay.text = "CAMERA OFF • PRESS CAM ON"
+        if (::cameraStatusOverlay.isInitialized) cameraStatusOverlay.text = getString(R.string.camera_off_overlay)
         if (::cameraTelemetryLabel.isInitialized) cameraTelemetryLabel.text = getString(R.string.camera_telemetry_standby_long)
     }
 
@@ -1689,7 +1693,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun startRecording() {
-        if (holdEnabled) { toast("HOLD is ON — release HOLD to record"); return }
+        if (holdEnabled) { toast(getString(R.string.hold_record_locked)); return }
         if (recording) return
         if (recordThread?.isAlive == true) {
             toast(getString(R.string.previous_recording_finishing))
@@ -1735,8 +1739,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             recording = false
             recorder.release()
             audioRecord = null
+            adpcmWriter = null
             writer.close()
             target.delete()
+            selectedFile = null
+            refreshFiles()
             toast(getString(R.string.recording_start_failed, error.message ?: "unknown"))
             return
         }
@@ -1793,7 +1800,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                                             if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = getString(R.string.auto_capture_saved, eventFile.name)
                                             addInvestigationLog("EVP AUTO", "Automatic audio event saved", eventFile)
                                             refreshFiles()
-                                            toast("EVP event saved: " + eventFile.name)
+                                            toast(getString(R.string.auto_capture_saved, eventFile.name))
                                         }
                                     } catch (_: Exception) {
                                         ui.post {
@@ -1919,13 +1926,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     playbackTrack?.pause()
                 } catch (_: Exception) {
                 }
-                toast("PAUSE")
+                toast(getString(R.string.pause))
             } else {
                 try {
                     playbackTrack?.play()
                 } catch (_: Exception) {
                 }
-                toast("PLAY")
+                toast(getString(R.string.play))
             }
             return
         }
@@ -1976,7 +1983,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 track.play()
                 ui.post {
                     lcd.isPlaying = true
-                    toast("PLAY — " + file.name)
+                    toast(getString(R.string.playback_started_file, file.name))
                 }
 
                 val enhancer = AudioPlaybackEnhancer(decoded.sampleRate)
