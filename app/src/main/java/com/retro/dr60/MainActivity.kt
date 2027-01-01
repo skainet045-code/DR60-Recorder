@@ -2112,8 +2112,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             textPaint.textSize = dp(16).toFloat()
             canvas.drawText(modeLabel, width - dp(56).toFloat(), height * 0.60f, textPaint)
             smallPaint.textSize = dp(10).toFloat()
-            canvas.drawText("FOLDER " + folderLabel, dp(18).toFloat(), height - dp(18).toFloat(), smallPaint)
-            canvas.drawText("FILE " + String.format(Locale.US, "%03d", fileNumber), width * 0.45f, height - dp(18).toFloat(), smallPaint)
+            canvas.drawText(resources.getString(R.string.folder_caption) + " " + folderLabel, dp(18).toFloat(), height - dp(18).toFloat(), smallPaint)
+            canvas.drawText(resources.getString(R.string.file_label) + " " + String.format(Locale.US, "%03d", fileNumber), width * 0.45f, height - dp(18).toFloat(), smallPaint)
 
             val meterLeft = width * 0.55f
             val meterTop = dp(39).toFloat()
@@ -2697,8 +2697,8 @@ private class EvpSpectrumView(context: android.content.Context) : View(context) 
         val top = 29f * density
         val bottom = height - 27f * density
         val plotHeight = (bottom - top).coerceAtLeast(1f)
-        canvas.drawText("SPECTRUM 100 Hz — 6.5 kHz*", left, 15f * density, textPaint)
-        canvas.drawText(if (hasSignal) "LIVE" else "WAIT", right - 34f * density, 15f * density, dimPaint)
+        canvas.drawText(resources.getString(R.string.spectrum_plot_title), left, 15f * density, textPaint)
+        canvas.drawText(if (hasSignal) resources.getString(R.string.live) else resources.getString(R.string.wait), right - 34f * density, 15f * density, dimPaint)
         for (i in 0..3) {
             val y = top + plotHeight * i / 3f
             canvas.drawLine(left, y, right, y, gridPaint)
@@ -2714,10 +2714,10 @@ private class EvpSpectrumView(context: android.content.Context) : View(context) 
                 2f * density, 2f * density, barPaint
             )
         }
-        canvas.drawText("LOW", left, height - 7f * density, dimPaint)
-        canvas.drawText("MID", (left + right) / 2f - 9f * density, height - 7f * density, dimPaint)
-        canvas.drawText("HIGH", right - 27f * density, height - 7f * density, dimPaint)
-        val status = if (voiceLike) "VOICE-LIKE PATTERN: POSSIBLE" else "VOICE-LIKE PATTERN: NOT DETECTED"
+        canvas.drawText(resources.getString(R.string.low), left, height - 7f * density, dimPaint)
+        canvas.drawText(resources.getString(R.string.mid), (left + right) / 2f - 9f * density, height - 7f * density, dimPaint)
+        canvas.drawText(resources.getString(R.string.high), right - 27f * density, height - 7f * density, dimPaint)
+        val status = resources.getString(if (voiceLike) R.string.voice_like_possible else R.string.voice_like_not_detected)
         textPaint.color = if (voiceLike) Color.rgb(255, 190, 85) else Color.rgb(140, 220, 150)
         canvas.drawText(status, left, height - 17f * density, textPaint)
     }
@@ -2828,11 +2828,11 @@ private class MagneticRadarView(context: android.content.Context) : View(context
             canvas.drawCircle(x, y, dotRadius * (if (crossed) 2.6f else 2f), blipGlow)
             canvas.drawCircle(x, y, dotRadius * (if (crossed) 1.35f else 1f), blipPaint)
         }
-        canvas.drawText(if (live) "SONAR • LIVE" else "SONAR • STANDBY", 10f * density, 17f * density, labels)
-        canvas.drawText("SWEEP 3.0s", 10f * density, height - 8f * density, labels)
-        canvas.drawText("BLIPS ${anomalies.size}/8", width - 82f * density, height - 8f * density, labels)
-        if (live) canvas.drawText(String.format(Locale.US, "Δ %.1f µT", currentDeviation), cx - 29f * density, cy + radius * 0.76f, labels)
-        else canvas.drawText("WAITING FOR LIVE DATA", cx - 72f * density, cy + 5f * density, labels)
+        canvas.drawText(resources.getString(if (live) R.string.sonar_live else R.string.sonar_standby), 10f * density, 17f * density, labels)
+        canvas.drawText(resources.getString(R.string.sonar_sweep), 10f * density, height - 8f * density, labels)
+        canvas.drawText(resources.getString(R.string.sonar_blips, anomalies.size), width - 82f * density, height - 8f * density, labels)
+        if (live) canvas.drawText(String.format(Locale.getDefault(), resources.getString(R.string.sonar_deviation), currentDeviation), cx - 29f * density, cy + radius * 0.76f, labels)
+        else canvas.drawText(resources.getString(R.string.sonar_waiting), cx - 72f * density, cy + 5f * density, labels)
     }
 }
 
@@ -2880,7 +2880,7 @@ private class MagneticGraphView(context: android.content.Context) : View(context
             val y = top + plotHeight * i / 4f
             canvas.drawLine(left, y, right, y, gridPaint)
         }
-        canvas.drawText("FIELD DEVIATION • µT", left, height - 5f, textPaint)
+        canvas.drawText(resources.getString(R.string.magnetic_graph_title), left, height - 5f, textPaint)
         if (values.isEmpty() || plotWidth <= 0f || plotHeight <= 0f) return
         val peak = max(10f, values.maxOrNull() ?: 10f) * 1.15f
         val path = android.graphics.Path()
@@ -2890,7 +2890,7 @@ private class MagneticGraphView(context: android.content.Context) : View(context
             if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
         }
         canvas.drawPath(path, linePaint)
-        canvas.drawText(String.format(Locale.US, "MAX %.1f", peak / 1.15f), right - 65f, top - 1f + textPaint.textSize, textPaint)
+        canvas.drawText(String.format(Locale.getDefault(), resources.getString(R.string.magnetic_graph_max), peak / 1.15f), right - 65f, top - 1f + textPaint.textSize, textPaint)
     }
 }
 
