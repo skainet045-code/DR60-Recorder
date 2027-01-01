@@ -730,7 +730,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(investigationLogContainer, fullWidth(0))
 
         val note = TextView(this).apply {
-            text = "SP 6000 Hz  •  LP 4000 Hz  •  WIDE 24000 Hz\nWIDE: 48 kHz capture + ultrasonic heterodyne\nIMA ADPCM 4-bit WAV  •  Internal storage"
+            text = getString(R.string.audio_format_note)
             textSize = 10f
             setTextColor(Color.rgb(165, 170, 169))
             gravity = Gravity.CENTER
