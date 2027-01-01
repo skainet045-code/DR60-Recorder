@@ -215,4 +215,15 @@
     <string name="selected_recording_format">ВЫБРАНО: %1$s (%2$s)</string>
     <string name="event_log_prefix">ЖУРНАЛ СОБЫТИЙ\n</string>
     <string name="unknown_error">неизвестная ошибка</string>
+    <string name="sensor_status_scanning_compass">СКАНИРОВАНИЕ • МАГ + КОМПАС</string>
+    <string name="sensor_status_scanning_mag">СКАНИРОВАНИЕ • ТОЛЬКО МАГ</string>
+    <string name="sensor_status_no_magnetometer">ОШИБКА: НЕТ МАГНИТОМЕТРА</string>
+    <string name="radar_direction_stable">НАПР.: -- • ПОЛЕ СТАБИЛЬНО</string>
+    <string name="radar_direction_active">АЗИМУТ: %1$.0f° %2$s • ИЗМЕНЕНИЕ %3$.2f мкТл</string>
+    <string name="radar_direction_monitoring">НАПР.: %1$.0f° %2$s • МОНИТОРИНГ</string>
+    <string name="lcd_hold_on">HOLD ВКЛ</string>
+    <string name="lcd_hold_off">HOLD ВЫКЛ</string>
+    <string name="lcd_rec">ЗАПИСЬ</string>
+    <string name="lcd_play">PLAY</string>
+    <string name="lcd_pause">ПАУЗА</string>
 </resources>
