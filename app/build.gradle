@@ -38,5 +38,11 @@ android {
 
 dependencies {
     implementation 'androidx.core:core-ktx:1.15.0'
+
+    def cameraxVersion = '1.7.0'
+    implementation "androidx.camera:camera-core:${cameraxVersion}"
+    implementation "androidx.camera:camera-camera2:${cameraxVersion}"
+    implementation "androidx.camera:camera-lifecycle:${cameraxVersion}"
+    implementation "androidx.camera:camera-view:${cameraxVersion}"
     testImplementation 'junit:junit:4.13.2'
 }
