@@ -1895,6 +1895,26 @@ private object ImaAdpcmWaveReader {
     }
 }
 
+internal object SonarRadarMath {
+    fun normalizeBearing(angle: Float): Float {
+        if (!angle.isFinite()) return 0f
+        return ((angle % 360f) + 360f) % 360f
+    }
+
+    fun isSweepOverBlip(sweepAngle: Float, bearing: Float, tolerance: Float): Boolean {
+        val sweep = normalizeBearing(sweepAngle)
+        val target = normalizeBearing(bearing)
+        val difference = abs(sweep - target)
+        val shortestDistance = min(difference, 360f - difference)
+        return shortestDistance <= tolerance.coerceAtLeast(0f)
+    }
+
+    fun radiusForStrength(strength: Float, radius: Float): Float {
+        if (!strength.isFinite() || !radius.isFinite() || strength <= 0f || radius <= 0f) return 0f
+        return radius * (strength / 25f).coerceIn(0f, 0.88f)
+    }
+}
+
 private class MagneticRadarView(context: android.content.Context) : View(context) {
     private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(75, 150, 91); style = Paint.Style.STROKE; strokeWidth = 1.2f }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(151, 232, 160); textSize = 11f * resources.displayMetrics.scaledDensity; typeface = Typeface.MONOSPACE }
