@@ -115,7 +115,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var holdEnabled = false
     private var batteryLevel = -1
     private var batteryRefreshAt = 0L
-    private var actualInputSampleRate = INPUT_SAMPLE_RATE
+    private var actualInputSampleRate = 0
 
     @Volatile private var recording = false
     @Volatile private var recordingStartedAt = 0L
@@ -295,10 +295,18 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         refreshFiles()
         loadInvestigationLog()
         updateBatteryIndicator(force = true)
-        ui.post(clockUpdater)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::lcd.isInitialized) {
+            ui.removeCallbacks(clockUpdater)
+            ui.post(clockUpdater)
+        }
     }
 
     override fun onStop() {
+        ui.removeCallbacks(clockUpdater)
         stopAll()
         stopSensorScan()
         stopCamera()
@@ -1346,7 +1354,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val report = StringBuilder()
         report.append("GHOST HUNTER • INPUT DIAGNOSTICS\n\n")
         report.append("APP CAPTURE REQUEST: 48000 Hz • PCM 16-bit • MONO\n")
-        report.append("LAST NEGOTIATED CAPTURE RATE: ${actualInputSampleRate} Hz\n")
+        report.append("LAST NEGOTIATED CAPTURE RATE: " + (if (actualInputSampleRate > 0) "${actualInputSampleRate} Hz" else "not measured yet") + "\n")
         report.append("SOURCE ORDER: UNPROCESSED → VOICE_RECOGNITION\n")
         report.append("Digital gain does not increase physical mic sensitivity.\n\n")
 
