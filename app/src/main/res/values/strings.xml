@@ -127,4 +127,22 @@
     <string name="pause">PAUSE</string>
     <string name="zero_playback_time">00:00 / 00:00</string>
     <string name="camera_telemetry_standby_long">CAMERA OFF • Δ MAG / AUDIO / TIME STANDBY</string>
+    <string name="spectrum_plot_title">SPECTRUM 100 Hz — 6.5 kHz*</string>
+    <string name="live">LIVE</string>
+    <string name="wait">WAIT</string>
+    <string name="low">LOW</string>
+    <string name="mid">MID</string>
+    <string name="high">HIGH</string>
+    <string name="voice_like_possible">VOICE-LIKE PATTERN: POSSIBLE</string>
+    <string name="voice_like_not_detected">VOICE-LIKE PATTERN: NOT DETECTED</string>
+    <string name="sonar_live">SONAR • LIVE</string>
+    <string name="sonar_standby">SONAR • STANDBY</string>
+    <string name="sonar_sweep">SWEEP 3.0s</string>
+    <string name="sonar_blips">BLIPS %1$d/8</string>
+    <string name="sonar_deviation">Δ %.1f µT</string>
+    <string name="sonar_waiting">WAITING FOR LIVE DATA</string>
+    <string name="magnetic_graph_title">FIELD DEVIATION • µT</string>
+    <string name="magnetic_graph_max">MAX %.1f</string>
+    <string name="file_label">FILE</string>
+    <string name="battery_label">BAT</string>
 </resources>
