@@ -951,7 +951,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val stamp = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date())
         sensorLogEntries.add(0, "$stamp  $message")
         while (sensorLogEntries.size > 8) sensorLogEntries.removeAt(sensorLogEntries.lastIndex)
-        sensorLogLabel.text = sensorLogEntries.joinToString("\n", prefix = "EVENT LOG\n")
+        sensorLogLabel.text = sensorLogEntries.joinToString("\n", prefix = getString(R.string.event_log_prefix))
     }
 
     override fun onSensorChanged(event: SensorEvent) {
@@ -1121,7 +1121,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     action()
                 } catch (error: Exception) {
                     Log.e("GHOST_HUNTER", "Button action failed: $label", error)
-                    toast(getString(R.string.operation_failed, error.message ?: "sensor error"))
+                    toast(getString(R.string.operation_failed, error.message ?: getString(R.string.unknown_error)))
                 }
             }
         }
@@ -1304,7 +1304,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun updateSelectedLabel() {
         if (!::selectedLabel.isInitialized) return
         selectedLabel.text = selectedFile?.let {
-            "SELECTED: " + it.name + "  (" + fileSizeLabel(it) + ")"
+            getString(R.string.selected_recording_format, it.name, fileSizeLabel(it))
         } ?: getString(R.string.no_recording_selected)
     }
 
@@ -1394,7 +1394,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val inputs = try {
             audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS).toList()
         } catch (error: Exception) {
-            report.append(getString(R.string.mic_input_enum_error, error.message ?: "unknown")).append('\n')
+            report.append(getString(R.string.mic_input_enum_error, error.message ?: getString(R.string.unknown_error))).append('\n')
             emptyList()
         }
 
@@ -1435,7 +1435,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 )).append('\n')
             }
         } catch (error: Exception) {
-            report.append(getString(R.string.mic_metadata_unavailable, error.message ?: "unknown")).append('\n')
+            report.append(getString(R.string.mic_metadata_unavailable, error.message ?: getString(R.string.unknown_error))).append('\n')
         }
 
         report.append("\n").append(getString(R.string.mic_active_route)).append(":\n")
@@ -1454,7 +1454,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     report.append(getString(R.string.mic_channels, route.channelCounts?.joinToString() ?: getString(R.string.not_reported))).append('\n')
                 }
             } catch (error: Exception) {
-                report.append(getString(R.string.mic_route_query_failed, error.message ?: "unknown")).append('\n')
+                report.append(getString(R.string.mic_route_query_failed, error.message ?: getString(R.string.unknown_error))).append('\n')
             }
         }
 
@@ -1516,7 +1516,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     cameraToggleButton.text = getString(R.string.camera_button_on)
                     cameraStatusOverlay.text = getString(R.string.camera_error_retry)
                     cameraProcessedImage.visibility = View.GONE
-                    toast(getString(R.string.camera_start_error, error.message ?: "unavailable"))
+                    toast(getString(R.string.camera_start_error, error.message ?: getString(R.string.unknown_error)))
                 }
             }
         }, ContextCompat.getMainExecutor(this))
@@ -1659,7 +1659,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 }
                 override fun onError(exception: ImageCaptureException) {
                     Log.e("GHOST_HUNTER", "Snapshot failed", exception)
-                    toast(getString(R.string.camera_snapshot_failed, exception.message ?: "camera error"))
+                    toast(getString(R.string.camera_snapshot_failed, exception.message ?: getString(R.string.unknown_error)))
                 }
             })
     }
@@ -1724,7 +1724,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             newRecordingFile(sessionFolder)
         } catch (error: Exception) {
             recorder.release()
-            toast(getString(R.string.wav_create_failed, error.message ?: "unknown"))
+            toast(getString(R.string.wav_create_failed, error.message ?: getString(R.string.unknown_error)))
             return
         }
         val writer = try {
@@ -1732,7 +1732,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         } catch (error: Exception) {
             recorder.release()
             target.delete()
-            toast(getString(R.string.wav_create_failed, error.message ?: "unknown"))
+            toast(getString(R.string.wav_create_failed, error.message ?: getString(R.string.unknown_error)))
             return
         }
 
@@ -1758,7 +1758,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             target.delete()
             selectedFile = null
             refreshFiles()
-            toast(getString(R.string.recording_start_failed, error.message ?: "unknown"))
+            toast(getString(R.string.recording_start_failed, error.message ?: getString(R.string.unknown_error)))
             return
         }
 
@@ -2057,7 +2057,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     playbackPosition = decoded.samples.size
                 }
             } catch (error: Exception) {
-                ui.post { toast(getString(R.string.playback_failed, error.message ?: "unknown")) }
+                ui.post { toast(getString(R.string.playback_failed, error.message ?: getString(R.string.unknown_error))) }
             } finally {
                 try {
                     track?.release()
