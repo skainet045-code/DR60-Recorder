@@ -212,7 +212,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             if (calibrationStartedAt <= 0L || !sensorScanActive) return
             val elapsed = SystemClock.elapsedRealtime() - calibrationStartedAt
             val remaining = max(0L, 20000L - elapsed) / 1000L
-            magneticBaselineLabel.text = "CALIBRATING: ${remaining}s • samples $calibrationCount"
+            magneticBaselineLabel.text = getString(R.string.sensor_calibrating_progress, remaining, calibrationCount)
             if (elapsed >= 20000L) {
                 finishMagneticCalibration()
             } else {
@@ -855,15 +855,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val magneticRegistered = magneticSensor?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
         } ?: false
-        magneticLabel.text = if (magneticRegistered) "MAGNETIC FIELD: waiting..." else "MAGNETOMETER: NOT AVAILABLE"
+        magneticLabel.text = if (magneticRegistered) getString(R.string.magnetic_field_waiting) else getString(R.string.magnetometer_missing)
         accelerometerSensor?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
-            motionLabel.text = "ACCELEROMETER: waiting..."
-        } ?: run { motionLabel.text = "ACCELEROMETER: NOT AVAILABLE" }
+            motionLabel.text = getString(R.string.accelerometer_waiting)
+        } ?: run { motionLabel.text = getString(R.string.accelerometer_missing) }
         lightSensor?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
-            lightLabel.text = "LIGHT: waiting..."
-        } ?: run { lightLabel.text = "LIGHT: NOT AVAILABLE" }
+            lightLabel.text = getString(R.string.light_waiting)
+        } ?: run { lightLabel.text = getString(R.string.light_missing) }
         val rotationRegistered = rotationSensor?.let {
             sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
         } ?: false
@@ -920,9 +920,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         baselineZ = (calibrationZ / calibrationCount).toFloat()
         baselineReady = true
         baselineMagnitude = (calibrationMagnitudeSum / calibrationCount).toFloat()
-        magneticBaselineLabel.text = String.format(Locale.US, "BASELINE: %.1f µT • READY", baselineMagnitude)
+        magneticBaselineLabel.text = String.format(Locale.getDefault(), getString(R.string.sensor_baseline_ready_value), baselineMagnitude)
         sensorEventLabel.text = getString(R.string.sensor_baseline_calibrated)
-        radarDirectionLabel.text = if (rotationMatrixReady) "MAGNETIC BEARING: MONITORING" else "DIRECTION: WAITING FOR COMPASS"
+        radarDirectionLabel.text = getString(if (rotationMatrixReady) R.string.sensor_direction_monitoring else R.string.sensor_direction_waiting_compass)
         radarView.clearDetection()
         addSensorLog(String.format(Locale.US, "Compass baseline set: %.1f µT", baselineMagnitude))
     }
@@ -961,7 +961,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 lastMagneticSampleAt = SystemClock.elapsedRealtime()
                 latestDeviceMagnetic[0] = event.values[0]; latestDeviceMagnetic[1] = event.values[1]; latestDeviceMagnetic[2] = event.values[2]
                 val magnitude = kotlin.math.sqrt(event.values[0]*event.values[0] + event.values[1]*event.values[1] + event.values[2]*event.values[2])
-                magneticLabel.text = String.format(Locale.US, "MAG FIELD: %.1f µT  X %.1f Y %.1f Z %.1f", magnitude, event.values[0], event.values[1], event.values[2])
+                magneticLabel.text = String.format(Locale.getDefault(), getString(R.string.sensor_magnetic_value), magnitude, event.values[0], event.values[1], event.values[2])
                 // If Android does not provide a rotation-vector sensor, keep the
                 // magnetometer scanner and calibration working in device coordinates.
                 // Compass bearings are only meaningful when Earth-coordinate data exists.
@@ -1005,7 +1005,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     val deviation = kotlin.math.sqrt(dx * dx + dy * dy)
                     latestMagneticDeviation = deviation
                     magneticGraph.addSample(deviation)
-                    magneticBaselineLabel.text = String.format(Locale.US, "HORIZONTAL VECTOR Δ: %.2f µT", deviation)
+                    magneticBaselineLabel.text = String.format(Locale.getDefault(), getString(R.string.sensor_horizontal_delta), deviation)
                     val candidate = deviation >= 4.5f
                     if (candidate) consecutiveMagneticHits++ else consecutiveMagneticHits = 0
                     val active = consecutiveMagneticHits >= 3
@@ -1026,18 +1026,18 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     }
                     val now = SystemClock.elapsedRealtime()
                     if (active && now - lastMagneticEventAt >= 3000L) {
-                        sensorEventLabel.text = String.format(Locale.US, "FIELD CHANGE: %.2f µT", deviation)
+                        sensorEventLabel.text = String.format(Locale.getDefault(), getString(R.string.sensor_field_change), deviation)
                         addSensorLog(String.format(Locale.US, "Magnitude change %.2f µT", deviation))
                         lastMagneticEventAt = now
                     }
                 } else {
-                    magneticBaselineLabel.text = "BASELINE: not calibrated"
+                    magneticBaselineLabel.text = getString(R.string.sensor_baseline_not_calibrated_status)
                     radarView.setDetection(0f, 0f, 0f, false)
-                    sensorEventLabel.text = "EVENT: live magnetic data • press CALIBRATE 20s"
+                    sensorEventLabel.text = getString(R.string.sensor_live_no_baseline)
                 }
             }
-            Sensor.TYPE_ACCELEROMETER -> if (event.values.size >= 3) motionLabel.text = String.format(Locale.US, "ACCEL: X %.2f Y %.2f Z %.2f m/s²", event.values[0], event.values[1], event.values[2])
-            Sensor.TYPE_LIGHT -> if (event.values.isNotEmpty()) lightLabel.text = String.format(Locale.US, "LIGHT: %.1f lux", event.values[0])
+            Sensor.TYPE_ACCELEROMETER -> if (event.values.size >= 3) motionLabel.text = String.format(Locale.getDefault(), getString(R.string.sensor_accelerometer_value), event.values[0], event.values[1], event.values[2])
+            Sensor.TYPE_LIGHT -> if (event.values.isNotEmpty()) lightLabel.text = String.format(Locale.getDefault(), getString(R.string.sensor_light_value), event.values[0])
         }
         } catch (error: Exception) {
             Log.e("GHOST_HUNTER", "Sensor callback failed", error)
@@ -1240,7 +1240,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         investigationLogContainer.removeAllViews()
         if (investigationLogEntries.isEmpty()) {
             investigationLogContainer.addView(TextView(this).apply {
-                text = "NO EVENTS RECORDED YET"
+                text = getString(R.string.no_events_logged)
                 textSize = 10f
                 setTextColor(Color.rgb(130, 155, 135))
                 typeface = Typeface.MONOSPACE
@@ -1378,72 +1378,79 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun showMicrophoneDiagnostics() {
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
         val report = StringBuilder()
-        report.append("GHOST HUNTER • INPUT DIAGNOSTICS\n\n")
-        report.append("APP CAPTURE: 48000 Hz • PCM 16-bit • MONO\n")
-        report.append("SOURCE ORDER: UNPROCESSED → VOICE_RECOGNITION\n")
-        report.append("Digital gain does not increase physical mic sensitivity.\n\n")
+        report.append(getString(R.string.mic_report_heading)).append("\n\n")
+        report.append(getString(R.string.mic_app_capture)).append('\n')
+        report.append(getString(R.string.mic_source_order)).append('\n')
+        report.append(getString(R.string.mic_digital_gain_note)).append("\n\n")
 
         val inputs = try {
             audioManager.getDevices(AudioManager.GET_DEVICES_INPUTS).toList()
         } catch (error: Exception) {
-            report.append("INPUT ENUMERATION ERROR: ${error.message}\n")
+            report.append(getString(R.string.mic_input_enum_error, error.message ?: "unknown")).append('\n')
             emptyList()
         }
 
-        report.append("ANDROID INPUT DEVICES: ${inputs.size}\n")
-        if (inputs.isEmpty()) report.append("No input devices reported.\n")
+        report.append(getString(R.string.mic_input_devices_count, inputs.size)).append('\n')
+        if (inputs.isEmpty()) report.append(getString(R.string.mic_no_input_devices)).append('\n')
         inputs.forEachIndexed { index, device ->
-            report.append("\n[${index + 1}] ${device.productName}\n")
-            report.append("ID ${device.id} • type ${device.type}\n")
-            report.append("Rates: ${device.sampleRates?.joinToString().takeUnless { it.isNullOrBlank() } ?: "not specified"}\n")
-            report.append("Channels: ${device.channelCounts?.joinToString().takeUnless { it.isNullOrBlank() } ?: "not specified"}\n")
-            report.append("Channel masks: ${device.channelMasks?.joinToString().takeUnless { it.isNullOrBlank() } ?: "not specified"}\n")
+            report.append("\n[\${index + 1}] \${device.productName}\n")
+            report.append(getString(R.string.mic_device_id_type, device.id, device.type)).append('\n')
+            val rates = device.sampleRates?.joinToString().takeUnless { it.isNullOrBlank() } ?: getString(R.string.not_reported)
+            val channels = device.channelCounts?.joinToString().takeUnless { it.isNullOrBlank() } ?: getString(R.string.not_reported)
+            val masks = device.channelMasks?.joinToString().takeUnless { it.isNullOrBlank() } ?: getString(R.string.not_reported)
+            report.append(getString(R.string.mic_rates, rates)).append('\n')
+            report.append(getString(R.string.mic_channels, channels)).append('\n')
+            report.append(getString(R.string.mic_channel_masks, masks)).append('\n')
         }
 
-        report.append("\nMICROPHONE ARRAY INFO (if exposed):\n")
+        report.append("\n").append(getString(R.string.mic_array_info)).append(":\n")
         try {
             val microphones = audioManager.microphones
-            report.append("Reported microphones: ${microphones.size}\n")
+            report.append(getString(R.string.mic_reported_count, microphones.size)).append('\n')
             microphones.forEachIndexed { index, mic ->
-                report.append("\nMIC ${index + 1}: type ${mic.type}, location ${mic.location}\n")
-                report.append("Address: ${mic.address.ifBlank { "not reported" }}\n")
-                report.append("Group ${mic.group}, index ${mic.indexInTheGroup}\n")
-                val response = mic.frequencyResponse
-                if (response.isNotEmpty()) {
-                    val frequencies = response.map { it.first }.filter { it.isFinite() }
-                    if (frequencies.isNotEmpty()) {
-                        report.append("Frequency response points: ${frequencies.minOrNull()}–${frequencies.maxOrNull()} Hz\n")
-                    }
+                report.append("\n").append(getString(R.string.mic_type_location, index + 1, mic.type, mic.location)).append('\n')
+                report.append(getString(R.string.mic_address, mic.address.ifBlank { getString(R.string.not_reported) })).append('\n')
+                report.append(getString(R.string.mic_group_index, mic.group, mic.indexInTheGroup)).append('\n')
+                val frequencies = mic.frequencyResponse.map { it.first }.filter { it.isFinite() }
+                if (frequencies.isNotEmpty()) {
+                    val low = String.format(Locale.getDefault(), "%.0f", frequencies.minOrNull() ?: 0f)
+                    val high = String.format(Locale.getDefault(), "%.0f", frequencies.maxOrNull() ?: 0f)
+                    report.append(getString(R.string.mic_frequency_points, low, high)).append('\n')
                 } else {
-                    report.append("Frequency response: not reported\n")
+                    report.append(getString(R.string.mic_frequency_unknown)).append('\n')
                 }
-                report.append("Sensitivity: ${MicrophoneMetadataFormatter.formatDb(mic.sensitivity)} dBFS/Pa • max SPL: ${MicrophoneMetadataFormatter.formatDb(mic.maxSpl)} dB • min SPL: ${MicrophoneMetadataFormatter.formatDb(mic.minSpl)} dB\n")
+                report.append(getString(
+                    R.string.mic_sensitivity_spl,
+                    MicrophoneMetadataFormatter.formatDb(mic.sensitivity),
+                    MicrophoneMetadataFormatter.formatDb(mic.maxSpl),
+                    MicrophoneMetadataFormatter.formatDb(mic.minSpl)
+                )).append('\n')
             }
         } catch (error: Exception) {
-            report.append("Microphone metadata unavailable: ${error.message}\n")
+            report.append(getString(R.string.mic_metadata_unavailable, error.message ?: "unknown")).append('\n')
         }
 
+        report.append("\n").append(getString(R.string.mic_active_route)).append(":\n")
         val activeRecorder = audioRecord
-        report.append("\nACTIVE RECORDER ROUTE:\n")
         if (activeRecorder == null) {
-            report.append("Recorder is stopped. Start REC to inspect its actual route.\n")
+            report.append(getString(R.string.mic_recorder_stopped)).append('\n')
         } else {
             try {
                 val route = activeRecorder.routedDevice
                 if (route == null) {
-                    report.append("No routed input reported yet.\n")
+                    report.append(getString(R.string.mic_no_route)).append('\n')
                 } else {
-                    report.append("${route.productName} • device ID ${route.id} • type ${route.type}\n")
-                    report.append("Rates: ${route.sampleRates?.joinToString() ?: "not specified"}\n")
-                    report.append("Configured AudioRecord rate: ${activeRecorder.sampleRate} Hz\n")
-                    report.append("Channels: ${route.channelCounts?.joinToString() ?: "not specified"}\n")
+                    report.append(getString(R.string.mic_route_device, route.productName, route.id, route.type)).append('\n')
+                    report.append(getString(R.string.mic_rates, route.sampleRates?.joinToString() ?: getString(R.string.not_reported))).append('\n')
+                    report.append(getString(R.string.mic_configured_rate, activeRecorder.sampleRate)).append('\n')
+                    report.append(getString(R.string.mic_channels, route.channelCounts?.joinToString() ?: getString(R.string.not_reported))).append('\n')
                 }
             } catch (error: Exception) {
-                report.append("Route query failed: ${error.message}\n")
+                report.append(getString(R.string.mic_route_query_failed, error.message ?: "unknown")).append('\n')
             }
         }
 
-        report.append("\nIMPORTANT: listed microphones are hardware endpoints Android exposes; this does not mean the app records all of them simultaneously. Android/OEM routing decides the active microphone path.")
+        report.append("\n").append(getString(R.string.mic_routing_caveat))
         val view = TextView(this).apply {
             text = report.toString()
             textSize = 12f
@@ -1453,12 +1460,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         val scroll = ScrollView(this).apply { addView(view) }
         AlertDialog.Builder(this)
-            .setTitle("MICROPHONE DIAGNOSTICS")
+            .setTitle(R.string.mic_dialog_title)
             .setView(scroll)
-            .setPositiveButton("CLOSE", null)
+            .setPositiveButton(R.string.mic_close, null)
             .show()
     }
-
 
     private fun requestCameraPermissionAndStart() {
         if (cameraEnabled) return
