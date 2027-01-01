@@ -1329,7 +1329,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
         val report = StringBuilder()
         report.append("GHOST HUNTER • INPUT DIAGNOSTICS\n\n")
-        report.append("APP CAPTURE: 48000 Hz • PCM 16-bit • MONO\n")
+        report.append("APP CAPTURE REQUEST: 48000 Hz • PCM 16-bit • MONO\n")
+        report.append("LAST NEGOTIATED CAPTURE RATE: ${actualInputSampleRate} Hz\n")
         report.append("SOURCE ORDER: UNPROCESSED → VOICE_RECOGNITION\n")
         report.append("Digital gain does not increase physical mic sensitivity.\n\n")
 
@@ -1634,6 +1635,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     try {
                         candidate.startRecording()
                         if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                            actualInputSampleRate = candidate.sampleRate.takeIf { it > 0 } ?: inputRate
                             candidate.stop()
                             return candidate
                         }
@@ -1652,16 +1654,25 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             toast("Предыдущая запись ещё завершается")
             return
         }
-        val target = newRecordingFile()
+        val selectedMode = mode
+        val recordingFolder = folder
         val recorder = createAudioRecord()
         if (recorder == null) {
             toast("Не удалось открыть микрофон")
             return
         }
-        val writer = try {
-            ImaAdpcmWaveWriter(target, mode.sampleRate)
+        val target = try {
+            newRecordingFile(recordingFolder)
         } catch (error: Exception) {
             recorder.release()
+            toast("Не удалось создать файл записи: " + (error.message ?: "storage error"))
+            return
+        }
+        val writer = try {
+            ImaAdpcmWaveWriter(target, selectedMode.sampleRate)
+        } catch (error: Exception) {
+            recorder.release()
+            target.delete()
             toast("Ошибка создания WAV: " + (error.message ?: "unknown"))
             return
         }
@@ -1690,15 +1701,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
 
         recordThread = Thread {
-            val selectedMode = mode
             val autoCapture = EvpAutoCapture(selectedMode.sampleRate)
+            val captureRate = actualInputSampleRate
             val processor = when (selectedMode) {
-                RecordMode.WIDE -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate, 11200.0)
-                RecordMode.LP -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate, 1700.0)
-                RecordMode.SP -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate, 2500.0)
+                RecordMode.WIDE -> Dr60Dsp(captureRate, selectedMode.sampleRate, 11200.0)
+                RecordMode.LP -> Dr60Dsp(captureRate, selectedMode.sampleRate, 1700.0)
+                RecordMode.SP -> Dr60Dsp(captureRate, selectedMode.sampleRate, 2500.0)
             }
             val wideProcessor = if (selectedMode == RecordMode.WIDE) {
-                WideSpectrumHeterodyne(INPUT_SAMPLE_RATE)
+                WideSpectrumHeterodyne(captureRate)
             } else {
                 null
             }
@@ -1729,7 +1740,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                                 val clip = capture.completed
                                 if (clip != null && clip.isNotEmpty()) {
                                     try {
-                                        val eventFile = newRecordingFile()
+                                        val eventFile = newRecordingFile(recordingFolder)
                                         val eventWriter = ImaAdpcmWaveWriter(eventFile, selectedMode.sampleRate)
                                         eventWriter.writeSamples(clip, clip.size)
                                         eventWriter.finish()
@@ -1792,7 +1803,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun stopAll() {
-        if (recording) {
+        if (recording || recordThread?.isAlive == true) {
             try {
                 audioRecord?.stop()
             } catch (_: Exception) {
