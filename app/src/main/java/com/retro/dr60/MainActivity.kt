@@ -4,9 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.pm.PackageManager
+import android.content.Intent
 import kotlin.math.pow
 import java.util.concurrent.Executors
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.camera.view.PreviewView
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.core.Preview
@@ -724,6 +726,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(selectedLabel, fullWidth(34))
 
+        val shareRecordingButton = makeButton(
+            "SHARE RECORDING",
+            Color.rgb(65, 91, 73),
+            Color.WHITE
+        ) {
+            shareSelectedRecording()
+        }
+        column.addView(shareRecordingButton, fullWidth(46))
+
         val listTitle = caption(getString(R.string.recordings))
         column.addView(listTitle, fullWidth(28))
         filesContainer = LinearLayout(this).apply {
@@ -1374,6 +1385,35 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         lcd.folderLabel = folder
         lcd.fileNumber = selectedFile?.let { fileNumber(it.name) } ?: 0
         lcd.invalidate()
+    }
+
+    private fun shareSelectedRecording() {
+        if (recording || recordThread?.isAlive == true) {
+            toast("STOP RECORDING BEFORE SHARING")
+            return
+        }
+        val file = selectedFile
+        if (file == null || !file.exists() || !file.isFile || file.length() <= 0L) {
+            toast("SELECT A SAVED RECORDING FIRST")
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                file
+            )
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "audio/wav"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = android.content.ClipData.newUri(contentResolver, file.name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(sendIntent, "Share recording"))
+        } catch (error: Exception) {
+            Log.e("GHOST_HUNTER", "Could not share recording", error)
+            toast("SHARING FAILED: " + (error.message ?: "unknown error"))
+        }
     }
 
     private fun fileSizeLabel(file: File): String {
