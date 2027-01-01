@@ -1807,9 +1807,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                                 if (clip != null && clip.isNotEmpty()) {
                                     try {
                                         val eventFile = newRecordingFile(sessionFolder)
-                                        val eventWriter = ImaAdpcmWaveWriter(eventFile, selectedMode.sampleRate)
-                                        eventWriter.writeSamples(clip, clip.size)
-                                        eventWriter.finish()
+                                        try {
+                                            val eventWriter = ImaAdpcmWaveWriter(eventFile, selectedMode.sampleRate)
+                                            try {
+                                                eventWriter.writeSamples(clip, clip.size)
+                                                eventWriter.finish()
+                                            } catch (error: Exception) {
+                                                eventWriter.close()
+                                                throw error
+                                            }
+                                        } catch (error: Exception) {
+                                            eventFile.delete()
+                                            throw error
+                                        }
                                         ui.post {
                                             if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = getString(R.string.auto_capture_saved, eventFile.name)
                                             addInvestigationLog("EVP AUTO", "Automatic audio event saved", eventFile)
@@ -1836,13 +1846,17 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 Log.e("GHOST_HUNTER", "Recording worker failed", error)
             } finally {
                 recording = false
+                var wavFinalized = true
                 try {
                     writer.finish()
-                } catch (_: Exception) {
+                } catch (error: Exception) {
+                    wavFinalized = false
+                    Log.e("GHOST_HUNTER", "WAV finalization failed", error)
                     try {
                         writer.close()
                     } catch (_: Exception) {
                     }
+                    target.delete()
                 }
                 try {
                     recorder.stop()
@@ -1855,13 +1869,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 Log.i("GHOST_HUNTER", "AUDIO METRICS requestedInput=$INPUT_SAMPLE_RATE actualInput=$actualInputRate outputRate=${selectedMode.sampleRate} inputSamples=$inputSamplesRead outputSamples=$outputSamplesWritten durationMs=$capturedDurationMillis fileBytes=${target.length()} expectedAdpcmBytes=${WavAdpcmContract.estimatedFileBytes(outputSamplesWritten)}")
                 ui.post {
                     recordedMillis = capturedDurationMillis
-                    selectedFile = target
-                    addInvestigationLog("REC SAVED", "Manual recording saved", target)
+                    if (wavFinalized) {
+                        selectedFile = target
+                        addInvestigationLog("REC SAVED", "Manual recording saved", target)
+                        toast(getString(R.string.recording_saved_selected, target.name))
+                    } else {
+                        if (selectedFile == target) selectedFile = null
+                        addInvestigationLog("REC ERROR", "WAV finalization failed")
+                        toast(getString(R.string.recording_finalize_failed))
+                    }
                     playbackData = null
                     playbackSampleCount = 0
                     playbackPosition = 0
                     refreshFiles()
-                    toast(getString(R.string.recording_saved_selected, target.name))
                 }
             }
         }.apply {
