@@ -446,9 +446,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     toast(getString(R.string.recording_stop_folder_locked))
                 } else {
                     stopPlayback()
-                    folder = name
-                    resetPlaybackSelection()
-                    refreshFiles()
+                    if (playbackThread?.isAlive == true) {
+                        toast(getString(R.string.playback_stopping))
+                    } else {
+                        folder = name
+                        resetPlaybackSelection()
+                        refreshFiles()
+                    }
                 }
             }, equalWeight())
         }
@@ -1193,6 +1197,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                         toast(getString(R.string.stop_recording_first))
                     } else {
                         stopPlayback()
+                        if (playbackThread?.isAlive == true) {
+                            toast(getString(R.string.playback_stopping))
+                            return@setOnClickListener
+                        }
                         selectedFile = file
                         recordedMillis = 0L
                         playbackPosition = 0
@@ -1280,6 +1288,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                         val file = File(rootFolder(), path)
                         if (file.exists()) {
                             stopPlayback()
+                            if (playbackThread?.isAlive == true) {
+                                toast(getString(R.string.playback_stopping))
+                                return@setOnClickListener
+                            }
                             folder = file.parentFile?.name ?: folder
                             selectedFile = file
                             recordedMillis = 0L
@@ -1325,6 +1337,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             (current + delta).coerceIn(0, list.lastIndex)
         }
         stopPlayback()
+        if (playbackThread?.isAlive == true) {
+            toast(getString(R.string.playback_stopping))
+            return
+        }
         selectedFile = list[next]
         recordedMillis = 0L
         playbackData = null
@@ -1374,7 +1390,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             toast(getString(R.string.recording_already_active))
             return
         }
-        if (playbackThread?.isAlive == true) stopPlayback()
+        if (playbackThread?.isAlive == true) {
+            stopPlayback()
+            if (playbackThread?.isAlive == true) {
+                toast(getString(R.string.playback_stopping))
+                return
+            }
+        }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             startRecording()
         } else {
@@ -1744,7 +1766,6 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         recordingStartedAt = SystemClock.elapsedRealtime()
         recording = true
         lcd.isRecording = true
-        addInvestigationLog(getString(R.string.event_type_record_start), getString(R.string.event_record_started), target)
         refreshFiles()
 
         try {
@@ -1762,6 +1783,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             return
         }
 
+        addInvestigationLog(getString(R.string.event_type_record_start), getString(R.string.event_record_started), target)
         recordThread = Thread {
             val actualInputRate = recorder.sampleRate.takeIf { it > 0 } ?: INPUT_SAMPLE_RATE
             val autoCapture = EvpAutoCapture(selectedMode.sampleRate)
@@ -1944,8 +1966,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun togglePlayback() {
-        if (recording) {
-            toast(getString(R.string.stop_recording_before_playback))
+        if (recording || recordThread?.isAlive == true) {
+            toast(if (recordThread?.isAlive == true && !recording) getString(R.string.previous_recording_finishing) else getString(R.string.stop_recording_before_playback))
             return
         }
         val activeThread = playbackThread
