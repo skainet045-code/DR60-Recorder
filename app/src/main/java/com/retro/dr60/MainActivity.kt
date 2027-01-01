@@ -16,6 +16,10 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.CameraSelector
 import androidx.activity.ComponentActivity
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.ActivityResultLauncher
 import android.widget.ImageView
@@ -43,6 +47,7 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Bundle
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -92,6 +97,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var investigationLogContainer: LinearLayout
     private val investigationLogEntries = mutableListOf<String>()
     private lateinit var seekBar: SeekBar
+    private lateinit var playbackTimeLabel: TextView
+    private lateinit var bottomPlayButton: Button
 
     private val ui = Handler(Looper.getMainLooper())
     private var mode = RecordMode.SP
@@ -102,7 +109,16 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var autoCaptureButton: Button
     private lateinit var autoCaptureStatus: TextView
     private var folder = "A"
-    private var selectedFile: File? = null
+    private val _selectedRecording = MutableStateFlow<File?>(null)
+    val selectedRecording = _selectedRecording.asStateFlow()
+    private var selectedFile: File?
+        get() = selectedRecording.value
+        set(value) { _selectedRecording.value = value }
+    private var currentToast: Toast? = null
+    private var holdEnabled = false
+    private var batteryPercent = 0
+    private var lastBatteryRefreshAt = 0L
+    private val batteryManager by lazy { getSystemService(BATTERY_SERVICE) as BatteryManager }
 
     @Volatile private var recording = false
     @Volatile private var recordingStartedAt = 0L
@@ -154,6 +170,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var previousMagnetic: FloatArray? = null
     private var lastMagneticEventAt = 0L
     private var lastMagneticSampleAt = 0L
+    private var sensorScanStartedAt = 0L
     private var magneticDataStale = false
     private var consecutiveMagneticHits = 0
     private var calibrationStartedAt = 0L
@@ -172,7 +189,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         override fun run() {
             if (!sensorScanActive) return
             val now = SystemClock.elapsedRealtime()
-            val stale = lastMagneticSampleAt == 0L || now - lastMagneticSampleAt > 3000L
+            val stale = if (lastMagneticSampleAt == 0L) now - sensorScanStartedAt > 5000L else now - lastMagneticSampleAt > 3000L
             if (stale && !magneticDataStale) {
                 magneticDataStale = true
                 sensorStatusLabel.text = "NO LIVE MAGNETOMETER DATA"
@@ -223,10 +240,16 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             lcd.fileNumber = selectedFile?.let { fileNumber(it.name) } ?: 0
             lcd.isRecording = recording
             lcd.isPlaying = playbackThread?.isAlive == true && !playbackPaused
+            lcd.holdEnabled = holdEnabled
+            lcd.batteryPercent = batteryPercent
             val total = playbackSampleCount
-            if (total > 0 && !recording && playbackData != null && !seekBar.isPressed) {
+            if (total > 0 && !recording && !seekBar.isPressed) {
                 seekBar.progress = ((playbackPosition.toFloat() / total) * 1000f)
                     .toInt().coerceIn(0, 1000)
+            }
+            if (::playbackTimeLabel.isInitialized) {
+                val totalMillis = total.toLong() * 1000L / max(1, playbackRate)
+                playbackTimeLabel.text = "${formatTime(currentElapsedMillis())} / ${formatTime(totalMillis)}"
             }
             lcd.invalidate()
             if (::cameraTelemetryLabel.isInitialized) updateCameraTelemetry()
@@ -263,7 +286,31 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         buildInterface()
         refreshFiles()
         loadInvestigationLog()
+        lifecycleScope.launch {
+            selectedRecording.collect {
+                updateSelectedLabel()
+                if (::lcd.isInitialized) {
+                    lcd.fileNumber = it?.let { file -> fileNumber(file.name) } ?: 0
+                    lcd.invalidate()
+                }
+            }
+        }
+        updateBatteryLevel()
         ui.post(clockUpdater)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ui.removeCallbacks(clockUpdater)
+        ui.post(clockUpdater)
+    }
+
+    override fun onStop() {
+        ui.removeCallbacks(clockUpdater)
+        stopAll(force = true)
+        stopSensorScan()
+        stopCamera()
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -286,6 +333,30 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         super.onDestroy()
     }
 
+    private fun updateBatteryLevel() {
+        val value = try { batteryManager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) } catch (_: Exception) { -1 }
+        if (value in 0..100) batteryPercent = value
+        lastBatteryRefreshAt = SystemClock.elapsedRealtime()
+    }
+
+    private fun resetPlaybackSelection() {
+        selectedFile = null
+        playbackPaused = false
+        playbackStopRequested = true
+        pendingSeekSample = -1
+        playbackPosition = 0
+        playbackSampleCount = 0
+        playbackData = null
+        recordedMillis = 0L
+        if (::seekBar.isInitialized) seekBar.progress = 0
+        if (::playbackTimeLabel.isInitialized) playbackTimeLabel.text = "00:00 / 00:00"
+        if (::lcd.isInitialized) {
+            lcd.elapsedMillis = 0L
+            lcd.fileNumber = 0
+            lcd.invalidate()
+        }
+    }
+
     private fun buildInterface() {
         val page = ScrollView(this).apply {
             setBackgroundColor(Color.rgb(48, 51, 54))
@@ -294,7 +365,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(16), dp(12), dp(16), dp(22))
+            setPadding(dp(16), dp(12), dp(16), dp(44))
         }
         page.addView(column)
         ViewCompat.setOnApplyWindowInsetsListener(page) { _, windowInsets ->
@@ -304,7 +375,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 dp(16),
                 dp(12) + statusBarInset,
                 dp(16),
-                dp(22) + navigationBarInset
+                dp(44) + navigationBarInset
             )
             windowInsets
         }
