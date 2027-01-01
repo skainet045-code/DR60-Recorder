@@ -102,6 +102,31 @@ class RecordingFileAllocatorTest {
         assertEquals(expectedBytes, output.length())
     }
 
+    @Test
+    fun fiveSecondPcmInputConvertsToExactSpLpAndWideOutputSampleCounts() {
+        assertDspOutputCount(48_000, 6_000, 240_000, 30_000)
+        assertDspOutputCount(48_000, 4_000, 240_000, 20_000)
+        assertDspOutputCount(48_000, 24_000, 240_000, 120_000)
+    }
+
+    private fun assertDspOutputCount(
+        inputRate: Int,
+        outputRate: Int,
+        inputSampleCount: Int,
+        expectedOutputSampleCount: Int
+    ) {
+        val dsp = Dr60Dsp(inputRate, outputRate, 11_200.0)
+        val chunk = ShortArray(2_048)
+        var remaining = inputSampleCount
+        var outputCount = 0L
+        while (remaining > 0) {
+            val count = minOf(chunk.size, remaining)
+            outputCount += dsp.process(chunk, count).size.toLong()
+            remaining -= count
+        }
+        assertEquals(expectedOutputSampleCount.toLong(), outputCount)
+    }
+
     private fun readFourCc(raf: RandomAccessFile): String {
         val bytes = ByteArray(4)
         raf.readFully(bytes)
