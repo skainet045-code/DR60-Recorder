@@ -1,10 +1,13 @@
 package com.retro.dr60
 
 import android.Manifest
+import android.content.ContentValues
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
@@ -21,26 +24,47 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.util.Size
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.Surface
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import android.graphics.drawable.GradientDrawable
+import android.provider.MediaStore
 import java.io.File
+import java.io.FileOutputStream
 import java.io.RandomAccessFile
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ceil
@@ -49,12 +73,18 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
 
-class MainActivity : Activity(), SensorEventListener {
+class MainActivity : Activity(), SensorEventListener, LifecycleOwner {
 
     private enum class RecordMode(val sampleRate: Int, val label: String) {
         SP(6000, "SP"),
         LP(4000, "LP"),
         WIDE(24000, "WIDE")
+    }
+
+    private enum class OpticalMode(val label: String) {
+        RAW("RAW"),
+        IR_BOOST("IR / LOW-LIGHT BOOST"),
+        MOTION_DIFF("MOTION / LIGHT DIFF")
     }
 
     private lateinit var lcd: LcdView
@@ -63,6 +93,36 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var seekBar: SeekBar
 
     private val ui = Handler(Looper.getMainLooper())
+    private val cameraLifecycleRegistry = LifecycleRegistry(this)
+    override val lifecycle: Lifecycle
+        get() = cameraLifecycleRegistry
+
+    private val cameraExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "GHOST-HUNTER-OPTICAL").apply { isDaemon = true }
+    }
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var imageAnalysis: ImageAnalysis? = null
+    private var opticalCameraEnabled = false
+    private var opticalPermissionPending = false
+    private var opticalActivityResumed = false
+    private var opticalNeedsRebind = false
+    private var opticalStartToken = 0
+    private var lastOpticalFrameProcessedAt = 0L
+    @Volatile private var opticalMode = OpticalMode.RAW
+    @Volatile private var latestOpticalBitmap: Bitmap? = null
+    @Volatile private var previousOpticalLuma: IntArray? = null
+    @Volatile private var currentMagneticDelta = 0f
+
+    private lateinit var opticalPreviewView: PreviewView
+    private lateinit var opticalProcessedImage: ImageView
+    private lateinit var opticalStatusLabel: TextView
+    private lateinit var opticalTelemetryOverlay: TextView
+    private lateinit var opticalCameraButton: Button
+    private lateinit var opticalSnapshotButton: Button
+    private lateinit var opticalRawButton: Button
+    private lateinit var opticalIrButton: Button
+    private lateinit var opticalMotionButton: Button
+
     private var mode = RecordMode.SP
     private var folder = "A"
     private var selectedFile: File? = null
@@ -184,6 +244,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        cameraLifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
         magneticSensor = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD)
@@ -195,8 +256,42 @@ class MainActivity : Activity(), SensorEventListener {
         ui.post(clockUpdater)
     }
 
+    override fun onStart() {
+        super.onStart()
+        cameraLifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        cameraLifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
+        opticalActivityResumed = true
+        if (opticalCameraEnabled && opticalNeedsRebind) {
+            opticalNeedsRebind = false
+            cameraProvider?.let { bindOpticalCameraUseCases(it) }
+        }
+    }
+
+    override fun onPause() {
+        opticalActivityResumed = false
+        if (opticalCameraEnabled && cameraProvider != null) {
+            releaseOpticalUseCases()
+            opticalNeedsRebind = true
+        }
+        cameraLifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
+        super.onPause()
+    }
+
+    override fun onStop() {
+        cameraLifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        super.onStop()
+    }
+
     override fun onDestroy() {
         ui.removeCallbacks(clockUpdater)
+        ui.removeCallbacks(opticalTelemetryTicker)
+        stopOpticalCamera(updateUi = false)
+        cameraExecutor.shutdownNow()
+        cameraLifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         stopSensorScan()
         recording = false
         playbackStopRequested = true
