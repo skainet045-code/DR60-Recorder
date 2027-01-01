@@ -111,4 +111,5 @@ IMA ADPCM 4-bit WAV • Internal storage</string>
     <string name="log_scan_failed">Scan failed: no magnetometer</string>
     <string name="log_magnitude_change">Magnitude change %.2f µT</string>
 
+    <string name="scan_waiting_event">EVENT: waiting for scan</string>
 </resources>
