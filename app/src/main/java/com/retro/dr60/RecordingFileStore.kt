@@ -12,7 +12,7 @@ internal class RecordingFileStore(private val root: File) {
     fun folderDirectory(folder: String): File {
         require(folder in VALID_FOLDERS) { "Unsupported recording folder: $folder" }
         val directory = File(root, folder)
-        if (!directory.exists() && !directory.mkdirs()) {
+        if (!directory.exists() && !directory.mkdirs() && !directory.isDirectory) {
             throw IllegalStateException("Cannot create recording folder: $directory")
         }
         check(directory.isDirectory) { "Recording path is not a directory: $directory" }
