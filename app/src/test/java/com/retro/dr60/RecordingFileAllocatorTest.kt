@@ -80,6 +80,28 @@ class RecordingFileAllocatorTest {
         assertEquals("12.5", MicrophoneMetadataFormatter.formatDb(12.5f))
     }
 
+    @Test
+    fun fiveSecondSpAndLpFilesUseTheirSelectedSampleRates() {
+        assertWavContract(6_000, 30_000, 15_504L)
+        assertWavContract(4_000, 20_000, 10_356L)
+    }
+
+    private fun assertWavContract(sampleRate: Int, sampleCount: Int, expectedBytes: Long) {
+        val output = File(temporaryFolder.root, "rate-$sampleRate.wav")
+        val writer = ImaAdpcmWaveWriter(output, sampleRate)
+        writer.writeSamples(ShortArray(sampleCount), sampleCount)
+        writer.finish()
+
+        RandomAccessFile(output, "r").use { raf ->
+            assertEquals("RIFF", readFourCc(raf))
+            raf.seek(24L)
+            assertEquals(sampleRate, readIntLE(raf))
+            raf.seek(48L)
+            assertEquals(sampleCount, readIntLE(raf))
+        }
+        assertEquals(expectedBytes, output.length())
+    }
+
     private fun readFourCc(raf: RandomAccessFile): String {
         val bytes = ByteArray(4)
         raf.readFully(bytes)
