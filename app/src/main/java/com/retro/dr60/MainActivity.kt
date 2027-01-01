@@ -103,6 +103,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private val ui = Handler(Looper.getMainLooper())
     private var mode = RecordMode.SP
+    private val modeButtons = mutableListOf<Pair<RecordMode, Button>>()
     private var playbackEnhancement = PlaybackEnhancement.NORMAL
     private lateinit var evpFilterButton: Button
     private lateinit var evpSpectrumView: EvpSpectrumView
@@ -454,31 +455,28 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(folders, fullWidth(48))
 
         val modes = horizontalRow()
+        modeButtons.clear()
         listOf(RecordMode.SP, RecordMode.LP, RecordMode.WIDE).forEach { option ->
-            val selected = mode == option
-            modes.addView(
-                makeButton(
-                    option.label,
-                    if (selected) Color.rgb(72, 105, 79) else Color.rgb(72, 82, 76),
-                    Color.WHITE
-                ) {
-                    if (recording) {
-                        toast(getString(R.string.mode_change_blocked))
-                    } else {
-                        mode = option
-                        lcd.modeLabel = mode.label
-                        toast(
-                            when (mode) {
-                                RecordMode.SP -> "SP — 6000 Hz"
-                                RecordMode.LP -> "LP — 4000 Hz"
-                                RecordMode.WIDE -> "WIDE — 24000 Hz WAV, 48000 Hz capture"
-                            }
-                        )
-                        buildInterfaceModeRefresh()
-                    }
-                },
-                equalWeight()
-            )
+            val optionButton = makeButton(
+                option.label,
+                if (mode == option) Color.rgb(72, 105, 79) else Color.rgb(72, 82, 76),
+                Color.WHITE
+            ) {
+                if (recording || recordThread?.isAlive == true) {
+                    toast(getString(R.string.mode_change_blocked))
+                } else {
+                    mode = option
+                    lcd.modeLabel = mode.label
+                    updateModeButtonStyles()
+                    toast(getString(when (mode) {
+                        RecordMode.SP -> R.string.mode_sp_description
+                        RecordMode.LP -> R.string.mode_lp_description
+                        RecordMode.WIDE -> R.string.mode_wide_description
+                    }))
+                }
+            }
+            modeButtons.add(option to optionButton)
+            modes.addView(optionButton, equalWeight())
         }
         column.addView(modes, fullWidth(54))
 
@@ -809,16 +807,26 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         ViewCompat.requestApplyInsets(page)
     }
 
-    private fun buildInterfaceModeRefresh() {
-        // Rebuild the screen so the active mode button is visibly highlighted.
-        val wasRecording = recording
-        if (!wasRecording) {
-            val selectedMode = mode
-            buildInterface()
-            mode = selectedMode
-            lcd.modeLabel = selectedMode.label
-            refreshFiles()
+    private fun updateModeButtonStyles() {
+        modeButtons.forEach { (option, button) ->
+            val color = if (option == mode) Color.rgb(72, 105, 79) else Color.rgb(72, 82, 76)
+            button.background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(lighten(color, 18), color, darken(color, 15))
+            ).apply {
+                cornerRadius = dp(7).toFloat()
+                setStroke(dp(1), Color.argb(90, 20, 20, 20))
+            }
         }
+    }
+
+    private fun buildInterfaceModeRefresh() {
+        // Update only the mode controls. Rebuilding the whole view tree here
+        // would detach the active CameraX preview and reset scanner indicators.
+        if (recording || recordThread?.isAlive == true) return
+        lcd.modeLabel = mode.label
+        updateModeButtonStyles()
+        lcd.invalidate()
     }
 
     private fun sensorValueText(value: String) = TextView(this).apply {
