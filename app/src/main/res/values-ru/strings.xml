@@ -191,4 +191,25 @@
     <string name="mode_sp_description">Запись SP: WAV 6000 Гц.</string>
     <string name="mode_lp_description">Запись LP: WAV 4000 Гц.</string>
     <string name="mode_wide_description">Запись WIDE: WAV 24000 Гц из захвата 48000 Гц.</string>
+    <string name="recording_finalize_failed">Не удалось завершить WAV; неполный файл удалён.</string>
+    <string name="event_type_snapshot">СНИМОК</string>
+    <string name="event_snapshot_saved">Снимок камеры сохранён: %1$s</string>
+    <string name="event_type_record_start">НАЧАЛО ЗАПИСИ</string>
+    <string name="event_record_started">Начата ручная запись</string>
+    <string name="event_type_evp_detected">EVP ОБНАРУЖЕНО</string>
+    <string name="event_evp_detected">Аудиопорог сработал; сохраняется фрагмент</string>
+    <string name="event_type_evp_auto">АВТО EVP</string>
+    <string name="event_evp_saved">Автоматический аудиофрагмент сохранён</string>
+    <string name="event_type_record_saved">ЗАПИСЬ СОХРАНЕНА</string>
+    <string name="event_record_saved">Ручная запись сохранена</string>
+    <string name="event_type_record_error">ОШИБКА ЗАПИСИ</string>
+    <string name="event_record_error">Не удалось завершить WAV</string>
+    <string name="sensor_log_no_samples">Предупреждение: нет новых данных магнитометра</string>
+    <string name="sensor_log_data_restored">Поток магнитометра восстановлен</string>
+    <string name="sensor_log_scan_started">Сканирование начато</string>
+    <string name="sensor_log_scan_failed">Ошибка запуска: магнитометр отсутствует</string>
+    <string name="sensor_log_calibration_started">Начата калибровка на 20 секунд</string>
+    <string name="sensor_log_calibration_failed">Калибровка не удалась: нет отсчётов</string>
+    <string name="sensor_log_baseline_set">Базовый уровень компаса: %.1f мкТл</string>
+    <string name="sensor_log_magnitude_change">Изменение модуля поля %.2f мкТл</string>
 </resources>
