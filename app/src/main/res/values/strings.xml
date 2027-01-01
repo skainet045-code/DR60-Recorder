@@ -79,7 +79,7 @@
     <string name="auto_capture_armed">AUTO CAPTURE ARMED • waiting for sudden audio changes</string>
     <string name="auto_capture_disabled_status">AUTO CAPTURE DISABLED</string>
     <string name="diagnostics_title">MIC DIAGNOSTICS</string>
-    <string name="play">PLAY</string>
+
     <string name="spectrum_note">VOICE-LIKE is a simple acoustic pattern estimate, not speech recognition or proof of a voice. Background noise can trigger it.</string>
     <string name="camera_low_light_note">LOW-LIGHT BOOST amplifies visible sensor pixels; it is not thermal imaging or true night vision. Results depend on the phone camera and available light.</string>
 </resources>
