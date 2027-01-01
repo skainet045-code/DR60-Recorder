@@ -372,7 +372,8 @@ class MainActivity : Activity(), SensorEventListener {
         )
         column.addView(sensorControls, fullWidth(52))
         sensorLogLabel = TextView(this).apply {
-            text = "EVENT LOG: empty"
+            text = if (sensorLogEntries.isEmpty()) "EVENT LOG: empty"
+                else sensorLogEntries.joinToString("\n", prefix = "EVENT LOG\n")
             textSize = 9f
             setTextColor(Color.rgb(155, 164, 158))
             typeface = Typeface.MONOSPACE
@@ -1759,29 +1760,57 @@ private object ImaAdpcmWaveReader {
 
 private class MagneticRadarView(context: android.content.Context) : View(context) {
     private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(75, 150, 91); style = Paint.Style.STROKE; strokeWidth = 1.2f }
-    private val sweep = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(150, 92, 255, 118); strokeWidth = 2f }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(151, 232, 160); textSize = 11f * resources.displayMetrics.scaledDensity; typeface = Typeface.MONOSPACE }
-    private val blip = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 72, 55); style = Paint.Style.FILL }
-    private var bearing: Float? = null; private var strength = 0f; private var sweepAngle = 0f
+    private val blip = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 180, 65); style = Paint.Style.FILL }
+    private var bearing: Float? = null
+    private var strength = 0f
+    private var hasReading = false
     private val density = resources.displayMetrics.density
-    fun setDetection(direction: Float?, value: Float) { bearing = direction; strength = value; postInvalidate() }
-    fun clearDetection() { bearing = null; strength = 0f; invalidate() }
+    fun setDetection(direction: Float?, value: Float) {
+        bearing = direction
+        strength = value.coerceAtLeast(0f)
+        hasReading = true
+        invalidate()
+    }
+    fun clearDetection() {
+        bearing = null
+        strength = 0f
+        hasReading = false
+        invalidate()
+    }
     override fun onDraw(canvas: Canvas) {
-        super.onDraw(canvas); canvas.drawColor(Color.rgb(7, 22, 13))
-        val cx = width / 2f; val cy = height / 2f; val radius = min(width * 0.39f, height * 0.39f)
+        super.onDraw(canvas)
+        canvas.drawColor(Color.rgb(7, 22, 13))
+        val cx = width / 2f
+        val cy = height / 2f
+        val radius = min(width * 0.39f, height * 0.39f)
         for (r in 1..3) canvas.drawCircle(cx, cy, radius * r / 3f, grid)
-        canvas.drawLine(cx-radius, cy, cx+radius, cy, grid); canvas.drawLine(cx, cy-radius, cx, cy+radius, grid)
-        canvas.drawText("N", cx-4f, cy-radius-7f, text); canvas.drawText("S", cx-4f, cy+radius+18f, text)
-        canvas.drawText("W", cx-radius-18f, cy+4f, text); canvas.drawText("E", cx+radius+8f, cy+4f, text)
-        val angle = Math.toRadians(sweepAngle.toDouble())
-        canvas.drawLine(cx, cy, cx+kotlin.math.sin(angle).toFloat()*radius, cy-kotlin.math.cos(angle).toFloat()*radius, sweep)
-        bearing?.let {
-            val rad = Math.toRadians(it.toDouble()); val dist = radius * (0.48f + (strength/40f).coerceIn(0f,0.48f))
-            val x = cx+kotlin.math.sin(rad).toFloat()*dist; val y = cy-kotlin.math.cos(rad).toFloat()*dist
-            canvas.drawCircle(x,y,7f*density,blip); canvas.drawCircle(x,y,13f*density,grid)
-            canvas.drawText(String.format(Locale.US,"%.1f µT",strength),x+10f,y-8f,text)
+        canvas.drawLine(cx-radius, cy, cx+radius, cy, grid)
+        canvas.drawLine(cx, cy-radius, cx, cy+radius, grid)
+        canvas.drawText("N", cx-4f, cy-radius-7f, text)
+        canvas.drawText("S", cx-4f, cy+radius+18f, text)
+        canvas.drawText("W", cx-radius-18f, cy+4f, text)
+        canvas.drawText("E", cx+radius+8f, cy+4f, text)
+        if (!hasReading) {
+            canvas.drawText("NO LIVE READING", cx-48f, cy+5f, text)
+            return
         }
-        sweepAngle=(sweepAngle+2.5f)%360f; postInvalidateDelayed(45L)
+        val activeBearing = bearing
+        if (activeBearing != null) {
+            val rad = Math.toRadians(activeBearing.toDouble())
+            val dist = radius * (0.48f + (strength/40f).coerceIn(0f,0.48f))
+            val x = cx+kotlin.math.sin(rad).toFloat()*dist
+            val y = cy-kotlin.math.cos(rad).toFloat()*dist
+            canvas.drawCircle(x,y,7f*density,blip)
+            canvas.drawCircle(x,y,13f*density,grid)
+        } else {
+            // A scalar field-change reading has no valid compass bearing.
+            // Show its measured magnitude at the centre; do not animate a fake sweep.
+            val markerRadius = (5f + (strength / 4.5f).coerceIn(0f, 3f) * 2f) * density
+            canvas.drawCircle(cx, cy, markerRadius, blip)
+            canvas.drawText(String.format(Locale.US, "Δ %.2f µT", strength), cx-34f, cy+radius*0.62f, text)
+            canvas.drawText("NO DIRECTION DATA", cx-53f, cy+radius*0.78f, text)
+        }
     }
 }
 private class MagneticGraphView(context: android.content.Context) : View(context) {
