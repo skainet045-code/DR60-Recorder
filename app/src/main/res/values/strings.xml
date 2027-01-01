@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Ghost Hunter — EVP Recorder</string>
+    <string name="audio_format_note">SP 6000 Hz • LP 4000 Hz • WIDE 24000 Hz WAV
+WIDE requests 48000 Hz mono capture; the negotiated input rate is shown in MIC DIAGNOSTICS
+IMA ADPCM 4-bit WAV • Internal storage</string>
     <string name="folder">FOLDER</string>
     <string name="rec">REC</string>
     <string name="stop">STOP</string>
