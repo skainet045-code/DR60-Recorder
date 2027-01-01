@@ -239,10 +239,25 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             lcd.isRecording = recording
             lcd.isPlaying = playbackThread?.isAlive == true && !playbackPaused
             val total = playbackSampleCount
-            if (total > 0 && !recording && playbackData != null && !seekBar.isPressed) {
-                seekBar.progress = ((playbackPosition.toFloat() / total) * 1000f)
-                    .toInt().coerceIn(0, 1000)
+            if (total > 0 && !recording) {
+                val totalMillis = total.toLong() * 1000L / max(1, playbackRate)
+                val positionMillis = playbackPosition.toLong() * 1000L / max(1, playbackRate)
+                playbackTimeLabel.text = formatTime(positionMillis) + " / " + formatTime(totalMillis)
+                if (!seekBar.isPressed) {
+                    seekBar.progress = ((playbackPosition.toFloat() / total) * 1000f)
+                        .toInt().coerceIn(0, 1000)
+                }
+            } else if (::playbackTimeLabel.isInitialized) {
+                playbackTimeLabel.text = "00:00 / --:--"
             }
+            if (::playbackToggleButton.isInitialized) {
+                playbackToggleButton.text = when {
+                    playbackThread?.isAlive == true && !playbackPaused -> "PAUSE"
+                    playbackThread?.isAlive == true && playbackPaused -> "RESUME"
+                    else -> "PLAY"
+                }
+            }
+            updateBatteryIndicator()
             lcd.invalidate()
             if (::cameraTelemetryLabel.isInitialized) updateCameraTelemetry()
             ui.postDelayed(this, 180L)
@@ -281,23 +296,23 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         ui.post(clockUpdater)
     }
 
-    override fun onDestroy() {
-        ui.removeCallbacks(clockUpdater)
+    override fun onStop() {
+        stopAll()
         stopSensorScan()
         stopCamera()
-        cameraExecutor.shutdown()
-        recording = false
-        playbackStopRequested = true
-        try {
-            audioRecord?.stop()
-        } catch (_: Exception) {
-        }
-        try {
-            recordThread?.join(1200L)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-        }
-        stopPlayback()
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        ui.removeCallbacks(clockUpdater)
+        ui.removeCallbacks(sensorHealthTicker)
+        ui.removeCallbacks(calibrationTicker)
+        stopAll()
+        stopSensorScan()
+        stopCamera()
+        cameraExecutor.shutdownNow()
+        currentToast?.cancel()
+        currentToast = null
         super.onDestroy()
     }
 
@@ -309,7 +324,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(16), dp(12), dp(16), dp(22))
+            setPadding(dp(16), dp(12), dp(16), dp(40))
         }
         page.addView(column)
         ViewCompat.setOnApplyWindowInsetsListener(page) { _, windowInsets ->
@@ -319,7 +334,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 dp(16),
                 dp(12) + statusBarInset,
                 dp(16),
-                dp(22) + navigationBarInset
+                dp(40) + navigationBarInset
             )
             windowInsets
         }
@@ -361,12 +376,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val folders = horizontalRow()
         listOf("A", "B", "C", "D").forEach { name ->
             folders.addView(makeButton(name, Color.rgb(96, 101, 104), Color.WHITE) {
-                if (recording) {
-                    toast("Остановите запись перед сменой папки")
+                if (holdEnabled) {
+                    toast(getString(R.string.hold_unlock_controls))
+                } else if (recording) {
+                    toast(getString(R.string.stop_recording_before_folder_change))
                 } else {
                     stopPlayback()
                     folder = name
                     selectedFile = null
+                    resetPlaybackSelectionState()
                     refreshFiles()
                 }
             }, equalWeight())
@@ -634,8 +652,21 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         cameraPanel.addView(cameraNote, fullWidth(42))
         column.addView(cameraPanel, fullWidth(0))
 
-        val seekCaption = caption("PLAYBACK POSITION")
-        column.addView(seekCaption, fullWidth(26))
+        val playbackHeader = horizontalRow()
+        playbackHeader.addView(caption("PLAYBACK POSITION"), LinearLayout.LayoutParams(0, dp(38), 1f))
+        playbackTimeLabel = TextView(this).apply {
+            text = "00:00 / --:--"
+            textSize = 10f
+            setTextColor(Color.rgb(184, 255, 142))
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+        }
+        playbackHeader.addView(playbackTimeLabel, LinearLayout.LayoutParams(dp(112), dp(38)))
+        playbackToggleButton = makeButton("PLAY", Color.rgb(72, 105, 79), Color.WHITE) {
+            togglePlayback()
+        }.apply { textSize = 10f }
+        playbackHeader.addView(playbackToggleButton, LinearLayout.LayoutParams(dp(78), dp(38)))
+        column.addView(playbackHeader, fullWidth(42))
         seekBar = SeekBar(this).apply {
             max = 1000
             progress = 0
@@ -1072,10 +1103,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 ) {
                     stopPlayback()
                     selectedFile = file
-                    playbackPosition = 0
-                    playbackSampleCount = 0
-                    playbackData = null
-                    seekBar.progress = 0
+                    selectedFile = file
+                    resetPlaybackSelectionState()
                     updateSelectedLabel()
                     refreshFiles()
                 }
@@ -1170,11 +1199,29 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
+    private fun resetPlaybackSelectionState() {
+        recordedMillis = 0L
+        playbackPosition = 0
+        playbackSampleCount = 0
+        playbackData = null
+        pendingSeekSample = -1
+        playbackRate = mode.sampleRate
+        playbackPaused = false
+        if (::seekBar.isInitialized) seekBar.progress = 0
+        if (::playbackTimeLabel.isInitialized) playbackTimeLabel.text = "00:00 / --:--"
+        if (::lcd.isInitialized) {
+            lcd.elapsedMillis = 0L
+            lcd.fileNumber = selectedFile?.let { fileNumber(it.name) } ?: 0
+            lcd.isPlaying = false
+            lcd.invalidate()
+        }
+    }
+
     private fun updateSelectedLabel() {
         if (!::selectedLabel.isInitialized) return
         selectedLabel.text = selectedFile?.let {
             "SELECTED: " + it.name + "  (" + fileSizeLabel(it) + ")"
-        } ?: "Нет выбранной записи"
+        } ?: getString(R.string.no_recording_selected)
     }
 
     private fun moveSelection(delta: Int) {
