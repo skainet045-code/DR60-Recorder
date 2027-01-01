@@ -293,6 +293,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         buildInterface()
         refreshFiles()
         loadInvestigationLog()
+        updateBatteryIndicator(force = true)
         ui.post(clockUpdater)
     }
 
@@ -422,11 +423,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         val recordControls = horizontalRow()
         recordControls.addView(
-            makeButton("REC", Color.rgb(154, 47, 43), Color.WHITE) { requestRecordPermissionAndStart() },
+            makeButton("REC", Color.rgb(154, 47, 43), Color.WHITE) {
+            if (holdEnabled) toast(getString(R.string.hold_unlock_controls)) else requestRecordPermissionAndStart()
+        },
             equalWeight()
         )
         recordControls.addView(
-            makeButton("STOP", Color.rgb(65, 68, 70), Color.WHITE) { stopAll() },
+            makeButton("STOP", Color.rgb(65, 68, 70), Color.WHITE) {
+                if (holdEnabled) toast(getString(R.string.hold_unlock_controls)) else stopAll()
+            },
             equalWeight()
         )
         recordControls.addView(
@@ -499,7 +504,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             equalWeight()
         )
         navigation.addView(
-            makeButton("ERASE", Color.rgb(119, 73, 61), Color.WHITE) { confirmErase() },
+            makeButton("ERASE", Color.rgb(119, 73, 61), Color.WHITE) {
+                if (holdEnabled) toast(getString(R.string.hold_unlock_controls)) else confirmErase()
+            },
             equalWeight()
         )
         column.addView(navigation, fullWidth(54))
@@ -1033,13 +1040,17 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 cornerRadius = dp(7).toFloat()
                 setStroke(dp(1), Color.argb(90, 20, 20, 20))
             }
-            setPadding(dp(3), dp(4), dp(3), dp(4))
+            minWidth = 0
+            maxLines = 1
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(2), dp(3), dp(2), dp(3))
             setOnClickListener {
                 try {
                     action()
                 } catch (error: Exception) {
                     Log.e("GHOST_HUNTER", "Button action failed: $label", error)
-                    Toast.makeText(context, "Operation failed: ${error.message ?: "sensor error"}", Toast.LENGTH_LONG).show()
+                    toast("Operation failed: ${error.message ?: "sensor error"}")
                 }
             }
         }
@@ -1384,6 +1395,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun startCamera() {
         if (cameraEnabled) return
         cameraEnabled = true
+        cameraPreview.visibility = View.VISIBLE
         cameraToggleButton.text = "CAM OFF"
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
@@ -1412,6 +1424,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     cameraEnabled = false
                     cameraToggleButton.text = "CAM ON"
                     cameraStatusOverlay.text = "CAMERA ERROR • TRY AGAIN"
+                    cameraPreview.visibility = View.GONE
                     cameraProcessedImage.visibility = View.GONE
                     toast("Camera error: " + (error.message ?: "unavailable"))
                 }
@@ -1425,6 +1438,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         try { cameraProvider?.unbindAll() } catch (error: Exception) { Log.w("GHOST_HUNTER", "Camera stop warning", error) }
         imageCapture = null
         previousCameraLuma = null
+        if (::cameraPreview.isInitialized) cameraPreview.visibility = View.GONE
         if (::cameraToggleButton.isInitialized) cameraToggleButton.text = "CAM ON"
         if (::cameraProcessedImage.isInitialized) {
             cameraProcessedImage.setImageBitmap(null)
@@ -1947,7 +1961,18 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun toast(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        currentToast?.cancel()
+        currentToast = Toast.makeText(this, message, Toast.LENGTH_SHORT).also { it.show() }
+    }
+
+    private fun updateBatteryIndicator(force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - batteryRefreshAt < 30_000L) return
+        batteryRefreshAt = now
+        val manager = getSystemService(BATTERY_SERVICE) as BatteryManager
+        val capacity = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        batteryLevel = capacity.takeIf { it in 0..100 } ?: -1
+        if (::lcd.isInitialized) lcd.invalidate()
     }
 
     companion object {
