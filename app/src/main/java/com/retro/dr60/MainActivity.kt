@@ -154,7 +154,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var pageDots: TextView
 
     private lateinit var sensorManager: SensorManager
-    private var sensorScanActive = false
+    private val radarScanState = RadarScanState()
+    private var sensorScanActive: Boolean
+        get() = radarScanState.isScanning
+        set(value) { if (value) radarScanState.start() else radarScanState.stop() }
     private var magneticSensor: Sensor? = null
     private var accelerometerSensor: Sensor? = null
     private var lightSensor: Sensor? = null
@@ -654,7 +657,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 Color.WHITE
             ) {
                 cameraMode = option
-                if (cameraEnabled) cameraStatusOverlay.text = getString(R.string.camera_active_overlay, cameraMode.label)
+                if (cameraEnabled) cameraStatusOverlay.text = CameraStatusPolicy.overlay(cameraEnabled, cameraMode.label, getString(R.string.camera_off_overlay), getString(R.string.camera_active_overlay))
                 previousCameraLuma = null
         latestProcessedCameraBitmap?.recycle()
         latestProcessedCameraBitmap = null
@@ -1697,7 +1700,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         cameraEnabled = true
         cameraPreview.visibility = View.VISIBLE
         cameraToggleButton.text = getString(R.string.camera_off)
-        cameraStatusOverlay.text = getString(R.string.camera_active_overlay, cameraMode.label)
+        cameraStatusOverlay.text = CameraStatusPolicy.overlay(cameraEnabled, cameraMode.label, getString(R.string.camera_off_overlay), getString(R.string.camera_active_overlay))
         cameraTelemetryLabel.text = getString(R.string.camera_standby_telemetry)
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
@@ -1720,7 +1723,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 provider.unbindAll()
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, stillCapture, analysis)
                 runOnUiThread {
-                    cameraStatusOverlay.text = getString(R.string.camera_active_overlay, cameraMode.label)
+                    cameraStatusOverlay.text = CameraStatusPolicy.overlay(cameraEnabled, cameraMode.label, getString(R.string.camera_off_overlay), getString(R.string.camera_active_overlay))
                     updateCameraTelemetry()
                     toast(getString(R.string.camera_started))
                 }
