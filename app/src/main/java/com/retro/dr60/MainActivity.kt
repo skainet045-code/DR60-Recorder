@@ -4,6 +4,24 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.pm.PackageManager
+import kotlin.math.pow
+import java.util.concurrent.Executors
+import androidx.core.content.ContextCompat
+import androidx.camera.view.PreviewView
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.core.Preview
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.CameraSelector
+import androidx.activity.ComponentActivity
+import android.widget.ImageView
+import android.widget.FrameLayout
+import android.util.Size
+import android.provider.MediaStore
+import android.content.ContentValues
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -49,7 +67,11 @@ import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
 
-class MainActivity : Activity(), SensorEventListener {
+class MainActivity : ComponentActivity(), SensorEventListener {
+
+    private enum class CameraMode(val label: String) {
+        RAW("RAW"), LOW_LIGHT("IR / LOW-LIGHT BOOST"), MOTION("MOTION / LIGHT DIFF")
+    }
 
     private enum class RecordMode(val sampleRate: Int, val label: String) {
         SP(6000, "SP"),
@@ -75,6 +97,18 @@ class MainActivity : Activity(), SensorEventListener {
     private var recordThread: Thread? = null
     private var adpcmWriter: ImaAdpcmWaveWriter? = null
     private var pendingPermissionStart = false
+    private val cameraExecutor = Executors.newSingleThreadExecutor()
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var imageCapture: ImageCapture? = null
+    private var cameraEnabled = false
+    private var pendingCameraPermission = false
+    private var cameraMode = CameraMode.RAW
+    private var previousCameraLuma: ByteArray? = null
+    private lateinit var cameraPreview: PreviewView
+    private lateinit var cameraProcessedImage: ImageView
+    private lateinit var cameraTelemetryLabel: TextView
+    private lateinit var cameraToggleButton: Button
+    private var latestMagneticDeviation = 0f
 
     private lateinit var sensorManager: SensorManager
     private var sensorScanActive = false
@@ -177,6 +211,7 @@ class MainActivity : Activity(), SensorEventListener {
                     .toInt().coerceIn(0, 1000)
             }
             lcd.invalidate()
+            if (::cameraTelemetryLabel.isInitialized) updateCameraTelemetry()
             ui.postDelayed(this, 180L)
         }
     }
@@ -197,6 +232,8 @@ class MainActivity : Activity(), SensorEventListener {
     override fun onDestroy() {
         ui.removeCallbacks(clockUpdater)
         stopSensorScan()
+        stopCamera()
+        cameraExecutor.shutdown()
         recording = false
         playbackStopRequested = true
         try {
@@ -408,6 +445,88 @@ class MainActivity : Activity(), SensorEventListener {
             setPadding(dp(4), dp(2), dp(4), dp(10))
         }
         column.addView(sensorNote, fullWidth(68))
+
+
+        column.addView(caption("OPTICAL & IR SENSOR • REAL CAMERA FEED"), fullWidth(30))
+        val cameraPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(12, 25, 17))
+                cornerRadius = dp(8).toFloat()
+                setStroke(dp(1), Color.rgb(65, 125, 76))
+            }
+        }
+        val previewFrame = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        cameraPreview = PreviewView(this).apply {
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+        previewFrame.addView(cameraPreview, FrameLayout.LayoutParams(-1, -1))
+        cameraProcessedImage = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_XY
+            visibility = View.GONE
+            setBackgroundColor(Color.BLACK)
+        }
+        previewFrame.addView(cameraProcessedImage, FrameLayout.LayoutParams(-1, -1))
+        val cameraOverlay = TextView(this).apply {
+            text = "CAMERA OFF • PRESS CAM ON"
+            textSize = 10f
+            setTextColor(Color.rgb(145, 255, 156))
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(7), dp(5), dp(7), dp(5))
+            setBackgroundColor(Color.argb(165, 0, 18, 8))
+        }
+        previewFrame.addView(cameraOverlay, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+        cameraTelemetryLabel = TextView(this).apply {
+            text = "Δ MAG: -- µT   AUDIO: --   TIME: --:--:--"
+            textSize = 9f
+            setTextColor(Color.rgb(145, 255, 156))
+            typeface = Typeface.MONOSPACE
+            setPadding(dp(7), dp(5), dp(7), dp(5))
+            setBackgroundColor(Color.argb(175, 0, 18, 8))
+        }
+        previewFrame.addView(cameraTelemetryLabel, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        cameraPanel.addView(previewFrame, LinearLayout.LayoutParams(-1, dp(218)))
+        val cameraModesRow = horizontalRow()
+        CameraMode.values().forEach { option ->
+            val buttonLabel = when (option) {
+                CameraMode.RAW -> "RAW"
+                CameraMode.LOW_LIGHT -> "IR BOOST"
+                CameraMode.MOTION -> "MOTION"
+            }
+            cameraModesRow.addView(makeButton(buttonLabel,
+                if (cameraMode == option) Color.rgb(55, 112, 65) else Color.rgb(48, 66, 54),
+                Color.WHITE
+            ) {
+                cameraMode = option
+                previousCameraLuma = null
+                cameraProcessedImage.visibility = if (cameraEnabled && option != CameraMode.RAW) View.VISIBLE else View.GONE
+                if (option == CameraMode.RAW) cameraProcessedImage.setImageBitmap(null)
+            }, equalWeight())
+        }
+        cameraPanel.addView(cameraModesRow, fullWidth(44))
+        val cameraActions = horizontalRow()
+        cameraToggleButton = makeButton("CAM ON", Color.rgb(48, 105, 60), Color.WHITE) {
+            if (cameraEnabled) {
+                stopCamera()
+                cameraOverlay.text = "CAMERA OFF • PRESS CAM ON"
+            } else requestCameraPermissionAndStart()
+        }
+        cameraActions.addView(cameraToggleButton, equalWeight())
+        cameraActions.addView(makeButton("SNAPSHOT", Color.rgb(94, 91, 52), Color.WHITE) {
+            captureCameraSnapshot()
+        }, equalWeight())
+        cameraPanel.addView(cameraActions, fullWidth(48))
+        val cameraNote = TextView(this).apply {
+            text = "LOW-LIGHT BOOST amplifies visible sensor pixels; it is not thermal imaging or true night vision. Results depend on the phone camera and available light."
+            textSize = 9f
+            setTextColor(Color.rgb(158, 180, 160))
+            gravity = Gravity.CENTER
+            setPadding(dp(4), dp(5), dp(4), dp(3))
+        }
+        cameraPanel.addView(cameraNote, fullWidth(42))
+        column.addView(cameraPanel, fullWidth(0))
 
         val seekCaption = caption("PLAYBACK POSITION")
         column.addView(seekCaption, fullWidth(26))
@@ -673,6 +792,7 @@ class MainActivity : Activity(), SensorEventListener {
                     val dx = ex - baselineX
                     val dy = ey - baselineY
                     val deviation = kotlin.math.sqrt(dx * dx + dy * dy)
+                    latestMagneticDeviation = deviation
                     magneticGraph.addSample(deviation)
                     magneticBaselineLabel.text = String.format(Locale.US, "HORIZONTAL VECTOR Δ: %.2f µT", deviation)
                     val candidate = deviation >= 4.5f
@@ -946,6 +1066,17 @@ class MainActivity : Activity(), SensorEventListener {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_CAMERA) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (granted && pendingCameraPermission) {
+                pendingCameraPermission = false
+                startCamera()
+            } else {
+                pendingCameraPermission = false
+                toast("Разрешение CAMERA не предоставлено")
+            }
+            return
+        }
         if (requestCode == REQUEST_AUDIO) {
             val granted = grantResults.isNotEmpty() &&
                 grantResults[0] == PackageManager.PERMISSION_GRANTED
@@ -1040,6 +1171,154 @@ class MainActivity : Activity(), SensorEventListener {
             .setView(scroll)
             .setPositiveButton("CLOSE", null)
             .show()
+    }
+
+
+    private fun requestCameraPermissionAndStart() {
+        if (cameraEnabled) return
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
+        else {
+            pendingCameraPermission = true
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), REQUEST_CAMERA)
+        }
+    }
+
+    private fun startCamera() {
+        if (cameraEnabled) return
+        cameraEnabled = true
+        cameraToggleButton.text = "CAM OFF"
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            try {
+                val provider = future.get()
+                if (!cameraEnabled || isFinishing) return@addListener
+                cameraProvider = provider
+                val preview = Preview.Builder().build().also { it.setSurfaceProvider(cameraPreview.surfaceProvider) }
+                val stillCapture = ImageCapture.Builder().setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY).build()
+                imageCapture = stillCapture
+                val analysis = ImageAnalysis.Builder()
+                    .setTargetResolution(Size(320, 240))
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .build()
+                analysis.setAnalyzer(cameraExecutor) { proxy ->
+                    try { analyzeCameraFrame(proxy) }
+                    catch (error: Exception) { Log.e("GHOST_HUNTER", "Camera analysis failed", error) }
+                    finally { proxy.close() }
+                }
+                provider.unbindAll()
+                provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, stillCapture, analysis)
+                runOnUiThread { cameraTelemetryLabel.text = "CAMERA LIVE • " + cameraMode.label; toast("Camera started") }
+            } catch (error: Exception) {
+                Log.e("GHOST_HUNTER", "Camera start failed", error)
+                runOnUiThread {
+                    cameraEnabled = false
+                    cameraToggleButton.text = "CAM ON"
+                    cameraProcessedImage.visibility = View.GONE
+                    toast("Camera error: " + (error.message ?: "unavailable"))
+                }
+            }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun stopCamera() {
+        cameraEnabled = false
+        pendingCameraPermission = false
+        try { cameraProvider?.unbindAll() } catch (error: Exception) { Log.w("GHOST_HUNTER", "Camera stop warning", error) }
+        imageCapture = null
+        previousCameraLuma = null
+        if (::cameraToggleButton.isInitialized) cameraToggleButton.text = "CAM ON"
+        if (::cameraProcessedImage.isInitialized) {
+            cameraProcessedImage.setImageBitmap(null)
+            cameraProcessedImage.visibility = View.GONE
+        }
+        if (::cameraTelemetryLabel.isInitialized) cameraTelemetryLabel.text = "CAMERA OFF • Δ MAG / AUDIO / TIME STANDBY"
+    }
+
+    private fun analyzeCameraFrame(image: ImageProxy) {
+        if (!cameraEnabled || image.planes.isEmpty()) return
+        val width = image.width
+        val height = image.height
+        val plane = image.planes[0]
+        val buffer = plane.buffer
+        val luma = ByteArray(width * height)
+        var index = 0
+        for (y in 0 until height) {
+            val rowStart = y * plane.rowStride
+            for (x in 0 until width) {
+                val pos = rowStart + x * plane.pixelStride
+                luma[index++] = if (pos < buffer.limit()) buffer.get(pos) else 0
+            }
+        }
+        val selected = cameraMode
+        if (selected == CameraMode.RAW) {
+            previousCameraLuma = luma
+            return
+        }
+        val previous = previousCameraLuma
+        val pixels = IntArray(width * height)
+        for (i in luma.indices) {
+            val current = luma[i].toInt() and 0xff
+            pixels[i] = when (selected) {
+                CameraMode.RAW -> Color.rgb(current, current, current)
+                CameraMode.LOW_LIGHT -> {
+                    val lifted = ((current / 255f).pow(0.62f) * 255f).toInt().coerceIn(0, 255)
+                    Color.rgb(lifted / 3, lifted, lifted / 2)
+                }
+                CameraMode.MOTION -> {
+                    val old = previous?.get(i)?.toInt()?.and(0xff) ?: current
+                    val diff = abs(current - old)
+                    val glow = if (diff < 12) 0 else ((diff - 12) * 7).coerceIn(0, 255)
+                    Color.rgb(glow, (glow * 0.72f).toInt(), (glow * 0.08f).toInt())
+                }
+            }
+        }
+        previousCameraLuma = luma
+        val bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+        runOnUiThread {
+            if (cameraEnabled && cameraMode == selected && ::cameraProcessedImage.isInitialized) {
+                cameraProcessedImage.setImageBitmap(bitmap)
+                cameraProcessedImage.visibility = View.VISIBLE
+            } else bitmap.recycle()
+        }
+    }
+
+    private fun updateCameraTelemetry() {
+        val time = java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(java.util.Date())
+        cameraTelemetryLabel.text = String.format(Locale.US,
+            "Δ MAG: %.2f µT   AUDIO: %02d%%   %s",
+            latestMagneticDeviation, (inputLevel * 100f).toInt().coerceIn(0, 100), time)
+    }
+
+    private fun captureCameraSnapshot() {
+        val capture = imageCapture
+        if (!cameraEnabled || capture == null) {
+            toast("Turn CAM ON before taking a snapshot")
+            return
+        }
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(java.util.Date())
+        val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(java.util.Date())
+        val metadata = String.format(Locale.US,
+            "GHOST HUNTER SNAPSHOT\nTime: %s\nMagnetic deviation: %.2f µT\nAudio input level: %d%%\nCamera mode: %s\nSoftware enhancement of visible camera data; not thermal imaging.",
+            time, latestMagneticDeviation, (inputLevel * 100f).toInt().coerceIn(0, 100), cameraMode.label)
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "GHOST_HUNTER_$stamp.jpg")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/GhostHunter")
+            put(MediaStore.Images.Media.DESCRIPTION, metadata)
+        }
+        val options = ImageCapture.OutputFileOptions.Builder(
+            contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
+        ).build()
+        capture.takePicture(options, ContextCompat.getMainExecutor(this),
+            object : ImageCapture.OnImageSavedCallback {
+                override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                    toast("Snapshot saved to Pictures/GhostHunter with telemetry")
+                }
+                override fun onError(exception: ImageCaptureException) {
+                    Log.e("GHOST_HUNTER", "Snapshot failed", exception)
+                    toast("Snapshot failed: " + (exception.message ?: "camera error"))
+                }
+            })
     }
 
     private fun createAudioRecord(): AudioRecord? {
@@ -1395,6 +1674,7 @@ class MainActivity : Activity(), SensorEventListener {
 
     companion object {
         private const val REQUEST_AUDIO = 501
+        private const val REQUEST_CAMERA = 502
         private const val INPUT_SAMPLE_RATE = 48000
     }
 
