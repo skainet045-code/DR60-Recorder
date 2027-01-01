@@ -832,7 +832,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (!sensorScanActive) startSensorScan()
         if (!sensorScanActive || magneticSensor == null) {
             sensorEventLabel.text = "EVENT: magnetometer unavailable"
-            Toast.makeText(this, "Magnetometer is unavailable on this device", Toast.LENGTH_LONG).show()
+            toast(getString(R.string.magnetometer_unavailable))
             return
         }
         calibrationStartedAt = SystemClock.elapsedRealtime()
