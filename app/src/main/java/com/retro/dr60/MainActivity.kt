@@ -692,7 +692,6 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val wasRecording = recording
         if (!wasRecording) {
             val selectedMode = mode
-            val autoCapture = EvpAutoCapture(selectedMode.sampleRate)
             buildInterface()
             mode = selectedMode
             lcd.modeLabel = selectedMode.label
@@ -1506,6 +1505,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         recordThread = Thread {
             val selectedMode = mode
+            val autoCapture = EvpAutoCapture(selectedMode.sampleRate)
             val processor = when (selectedMode) {
                 RecordMode.WIDE -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate, 11200.0)
                 RecordMode.LP -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate, 1700.0)
