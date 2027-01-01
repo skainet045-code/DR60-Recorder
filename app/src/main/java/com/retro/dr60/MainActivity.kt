@@ -536,10 +536,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(navigation, fullWidth(54))
 
         // REAL SENSOR SCANNER: only hardware readings supplied by Android sensors.
-        val scannerTitle = caption("REAL SENSOR SCANNER  •  HARDWARE DATA")
+        val scannerTitle = caption(getString(R.string.mic_scanner))
         column.addView(scannerTitle, fullWidth(30))
         sensorStatusLabel = TextView(this).apply {
-            text = "SCANNER STOPPED"
+            text = getString(R.string.scanner_stopped)
             textSize = 11f
             setTextColor(Color.rgb(190, 205, 180))
             typeface = Typeface.MONOSPACE
@@ -553,7 +553,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         lightLabel = sensorValueText("LIGHT: -- lux")
         column.addView(lightLabel, fullWidth(28))
         sensorEventLabel = TextView(this).apply {
-            text = "EVENT: waiting for scan"
+            text = getString(R.string.scan_waiting_event)
             textSize = 10f
             setTextColor(Color.rgb(169, 177, 173))
             typeface = Typeface.MONOSPACE
@@ -593,7 +593,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(sensorLogLabel, fullWidth(100))
         val sensorNote = TextView(this).apply {
-            text = "Calibration averages the magnetic field vector for 20 seconds. Graph shows deviation from that baseline. Movement, magnets, metal, chargers and nearby electronics can cause changes; this is not a paranormal detector."
+            text = getString(R.string.sonar_calibration_note)
             textSize = 9f
             setTextColor(Color.rgb(155, 164, 158))
             gravity = Gravity.CENTER
@@ -1045,7 +1045,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         sensorEventLabel.text = if (magneticRegistered) "EVENT: waiting for first live sample" else "EVENT: this device has no magnetometer"
         radarDirectionLabel.text = "DIRECTION: WAITING FOR LIVE DATA"
         magneticBaselineLabel.text = if (magneticRegistered) "BASELINE: live seed; calibrate for 20s average" else "BASELINE: unavailable"
-        addSensorLog(if (magneticRegistered) "Scan started" else "Scan failed: no magnetometer")
+        addSensorLog(getString(if (magneticRegistered) R.string.log_scan_started else R.string.log_scan_failed))
         if (!magneticRegistered) {
             sensorManager.unregisterListener(this)
             sensorScanActive = false
@@ -1069,7 +1069,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         baselineReady = false
         magneticBaselineLabel.text = "CALIBRATING: keep phone still (20s)"
         sensorEventLabel.text = "EVENT: collecting background field"
-        addSensorLog("20s calibration started")
+        addSensorLog(getString(R.string.log_calibration_started))
         ui.removeCallbacks(calibrationTicker)
         ui.post(calibrationTicker)
     }
@@ -1108,6 +1108,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         calibrationStartedAt = 0L
         if (::sensorStatusLabel.isInitialized) sensorStatusLabel.text = getString(R.string.scanner_stopped)
         if (::sensorEventLabel.isInitialized) sensorEventLabel.text = getString(R.string.scan_stopped_event)
+        addSensorLog(getString(R.string.log_scan_stopped))
     }
 
     private fun addSensorLog(message: String) {
@@ -1189,7 +1190,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     // In world coordinates X points east and Y points north.
                     val dx = ex - baselineX
                     val dy = ey - baselineY
-                    val deviation = kotlin.math.sqrt(dx * dx + dy * dy)
+                    val dz = ez - baselineZ
+                    // Include all three axes so Z-axis changes can create radar anomalies.
+                    val deviation = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
                     latestMagneticDeviation = deviation
                     magneticGraph.addSample(deviation)
                     magneticBaselineLabel.text = String.format(Locale.US, "HORIZONTAL VECTOR Δ: %.2f µT", deviation)
@@ -1214,7 +1217,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     val now = SystemClock.elapsedRealtime()
                     if (active && now - lastMagneticEventAt >= 3000L) {
                         sensorEventLabel.text = String.format(Locale.US, "FIELD CHANGE: %.2f µT", deviation)
-                        addSensorLog(String.format(Locale.US, "Magnitude change %.2f µT", deviation))
+                        addSensorLog(getString(R.string.log_magnitude_change, deviation))
                         lastMagneticEventAt = now
                     }
                 } else {
@@ -1995,7 +1998,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         recordingStartedAt = SystemClock.elapsedRealtime()
         recording = true
         lcd.isRecording = true
-        addInvestigationLog("REC START", "Manual recording started", target)
+        addInvestigationLog("REC START", getString(R.string.log_manual_started), target)
         refreshFiles()
 
         try {
@@ -2044,7 +2047,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                                 if (capture.started) {
                                     ui.post {
                                         if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = "EVENT DETECTED • buffering audio"
-                                        addInvestigationLog("EVP DETECTED", "Audio level trigger; buffering clip")
+                                        addInvestigationLog("EVP DETECTED", getString(R.string.log_audio_trigger))
                                     }
                                 }
                                 val clip = capture.completed
@@ -2057,7 +2060,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                                         eventWriter.finish()
                                         ui.post {
                                             if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = "EVENT SAVED • " + eventFile.name
-                                            addInvestigationLog("EVP AUTO", "Automatic audio event saved", eventFile)
+                                            addInvestigationLog("EVP AUTO", getString(R.string.log_auto_saved), eventFile)
                                             refreshFiles()
                                             toast("EVP event saved: " + eventFile.name)
                                         }
