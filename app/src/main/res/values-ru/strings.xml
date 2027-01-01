@@ -51,6 +51,7 @@
     <string name="microphone_permission_denied">Не предоставлено разрешение на использование микрофона.</string>
     <string name="camera_permission_denied">Не предоставлено разрешение на использование камеры.</string>
     <string name="microphone_unavailable">Не удалось открыть микрофон.</string>
+    <string name="magnetometer_unavailable">Магнитометр недоступен на этом устройстве.</string>
     <string name="file_create_failed">Не удалось создать файл записи: %1$s</string>
     <string name="wav_create_failed">Не удалось создать WAV-файл: %1$s</string>
     <string name="recording_start_failed">Не удалось начать запись: %1$s</string>
