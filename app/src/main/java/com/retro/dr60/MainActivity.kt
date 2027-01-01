@@ -389,7 +389,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
 
         val brand = TextView(this).apply {
-            text = "GHOST HUNTER"
+            text = getString(R.string.app_title)
             textSize = 29f
             letterSpacing = 0.12f
             setTextColor(Color.rgb(184, 255, 142))
@@ -401,7 +401,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(brand, fullWidth(48))
 
         val subtitle = TextView(this).apply {
-            text = "EVP RECORDER  •  DR-60 EDITION"
+            text = getString(R.string.app_subtitle)
             textSize = 10f
             letterSpacing = 0.16f
             setTextColor(Color.rgb(188, 213, 178))
@@ -434,7 +434,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(lcd, lcdParams)
 
-        val folderCaption = caption("FOLDER")
+        val folderCaption = caption(getString(R.string.folder_caption))
         column.addView(folderCaption, fullWidth(24))
         val folders = horizontalRow()
         listOf("A", "B", "C", "D").forEach { name ->
@@ -484,20 +484,20 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         val recordControls = horizontalRow()
         recordControls.addView(
-            makeButton("REC", Color.rgb(154, 47, 43), Color.WHITE) { requestRecordPermissionAndStart() },
+            makeButton(getString(R.string.button_rec), Color.rgb(154, 47, 43), Color.WHITE) { requestRecordPermissionAndStart() },
             equalWeight()
         )
         recordControls.addView(
-            makeButton("STOP", Color.rgb(65, 68, 70), Color.WHITE) { stopAll() },
+            makeButton(getString(R.string.button_stop), Color.rgb(65, 68, 70), Color.WHITE) { stopAll() },
             equalWeight()
         )
         recordControls.addView(
-            makeButton("PLAY / PAUSE", Color.rgb(82, 105, 84), Color.WHITE) { togglePlayback() },
+            makeButton(getString(R.string.button_play_pause), Color.rgb(82, 105, 84), Color.WHITE) { togglePlayback() },
             equalWeight()
         )
         column.addView(recordControls, fullWidth(58))
 
-        evpFilterButton = makeButton("EVP FILTER: NORMAL", Color.rgb(65, 91, 73), Color.WHITE) {
+        evpFilterButton = makeButton(getString(R.string.filter_button_normal), Color.rgb(65, 91, 73), Color.WHITE) {
             if (playbackThread?.isAlive == true) {
                 toast(getString(R.string.stop_playback_before_filter))
             } else {
@@ -506,7 +506,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     PlaybackEnhancement.VOICE -> PlaybackEnhancement.DETAIL
                     PlaybackEnhancement.DETAIL -> PlaybackEnhancement.NORMAL
                 }
-                evpFilterButton.text = "EVP FILTER: ${playbackEnhancement.label}"
+                evpFilterButton.text = getString(R.string.filter_button_label, playbackEnhancement.label)
                 toast(when (playbackEnhancement) {
                     PlaybackEnhancement.NORMAL -> getString(R.string.filter_normal_description)
                     PlaybackEnhancement.VOICE -> getString(R.string.filter_voice_description)
@@ -515,15 +515,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             }
         }
         column.addView(evpFilterButton, fullWidth(48))
-        autoCaptureButton = makeButton("EVP AUTO CAPTURE: OFF", Color.rgb(65, 82, 70), Color.WHITE) {
+        autoCaptureButton = makeButton(getString(R.string.auto_capture_button_label, getString(R.string.auto_capture_button_off)), Color.rgb(65, 82, 70), Color.WHITE) {
             autoCaptureEnabled = !autoCaptureEnabled
-            autoCaptureButton.text = "EVP AUTO CAPTURE: " + if (autoCaptureEnabled) "ON" else "OFF"
-            autoCaptureStatus.text = if (autoCaptureEnabled) "AUTO CAPTURE ARMED • waiting for sudden audio changes" else "AUTO CAPTURE DISABLED"
+            autoCaptureButton.text = getString(R.string.auto_capture_button_label, getString(if (autoCaptureEnabled) R.string.auto_capture_button_on else R.string.auto_capture_button_off))
+            autoCaptureStatus.text = getString(if (autoCaptureEnabled) R.string.auto_capture_armed_status else R.string.auto_capture_disabled_status)
             toast(getString(if (autoCaptureEnabled) R.string.auto_capture_enabled else R.string.auto_capture_disabled))
         }
         column.addView(autoCaptureButton, fullWidth(46))
         autoCaptureStatus = TextView(this).apply {
-            text = "AUTO CAPTURE DISABLED"
+            text = getString(R.string.auto_capture_disabled_status)
             textSize = 9f
             setTextColor(Color.rgb(155, 164, 158))
             typeface = Typeface.MONOSPACE
@@ -531,7 +531,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(autoCaptureStatus, fullWidth(25))
         val audioNote = TextView(this).apply {
-            text = "EVP FILTER affects playback only. Original recordings stay unchanged. Use headphones and compare NORMAL / VOICE / DETAIL; filtering can reveal details but cannot prove a sound is a voice."
+            text = getString(R.string.audio_filter_note)
             textSize = 9f
             setTextColor(Color.rgb(155, 164, 158))
             gravity = Gravity.CENTER
@@ -539,11 +539,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(audioNote, fullWidth(42))
 
-        column.addView(caption("EVP SPECTRUM • LIVE AUDIO ANALYSIS"), fullWidth(28))
+        column.addView(caption(getString(R.string.spectrum_title)), fullWidth(28))
         evpSpectrumView = EvpSpectrumView(this)
         column.addView(evpSpectrumView, fullWidth(142))
         val spectrumNote = TextView(this).apply {
-            text = "VOICE-LIKE is a simple acoustic pattern estimate, not speech recognition or proof of a voice. Background noise can trigger it."
+            text = getString(R.string.spectrum_note)
             textSize = 9f
             setTextColor(Color.rgb(155, 164, 158))
             gravity = Gravity.CENTER
@@ -553,69 +553,69 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         val navigation = horizontalRow()
         navigation.addView(
-            makeButton("PREV", Color.rgb(111, 115, 117), Color.WHITE) { moveSelection(-1) },
+            makeButton(getString(R.string.button_previous), Color.rgb(111, 115, 117), Color.WHITE) { moveSelection(-1) },
             equalWeight()
         )
         navigation.addView(
-            makeButton("NEXT", Color.rgb(111, 115, 117), Color.WHITE) { moveSelection(1) },
+            makeButton(getString(R.string.button_next), Color.rgb(111, 115, 117), Color.WHITE) { moveSelection(1) },
             equalWeight()
         )
         navigation.addView(
-            makeButton("ERASE", Color.rgb(119, 73, 61), Color.WHITE) { confirmErase() },
+            makeButton(getString(R.string.button_erase), Color.rgb(119, 73, 61), Color.WHITE) { confirmErase() },
             equalWeight()
         )
         column.addView(navigation, fullWidth(54))
 
         // REAL SENSOR SCANNER: only hardware readings supplied by Android sensors.
-        val scannerTitle = caption("REAL SENSOR SCANNER  •  HARDWARE DATA")
+        val scannerTitle = caption(getString(R.string.sensor_title))
         column.addView(scannerTitle, fullWidth(30))
         sensorStatusLabel = TextView(this).apply {
-            text = "SCANNER STOPPED"
+            text = getString(R.string.scanner_stopped)
             textSize = 11f
             setTextColor(Color.rgb(190, 205, 180))
             typeface = Typeface.MONOSPACE
             gravity = Gravity.CENTER
         }
         column.addView(sensorStatusLabel, fullWidth(26))
-        magneticLabel = sensorValueText("MAGNETIC FIELD: -- µT")
+        magneticLabel = sensorValueText(getString(R.string.magnetic_field_waiting))
         column.addView(magneticLabel, fullWidth(28))
-        motionLabel = sensorValueText("ACCELEROMETER: -- m/s²")
+        motionLabel = sensorValueText(getString(R.string.accelerometer_waiting))
         column.addView(motionLabel, fullWidth(28))
-        lightLabel = sensorValueText("LIGHT: -- lux")
+        lightLabel = sensorValueText(getString(R.string.light_waiting))
         column.addView(lightLabel, fullWidth(28))
         sensorEventLabel = TextView(this).apply {
-            text = "EVENT: waiting for scan"
+            text = getString(R.string.sensor_event_waiting)
             textSize = 10f
             setTextColor(Color.rgb(169, 177, 173))
             typeface = Typeface.MONOSPACE
             gravity = Gravity.CENTER
         }
         column.addView(sensorEventLabel, fullWidth(30))
-        magneticBaselineLabel = sensorValueText("BASELINE: NOT CALIBRATED")
+        magneticBaselineLabel = sensorValueText(getString(R.string.baseline_not_calibrated))
         column.addView(magneticBaselineLabel, fullWidth(27))
         magneticGraph = MagneticGraphView(this)
         column.addView(magneticGraph, fullWidth(118))
-        column.addView(caption("COMPASS RADAR • MAGNETIC FIELD CHANGE"), fullWidth(28))
+        column.addView(caption(getString(R.string.radar_title)), fullWidth(28))
         radarView = MagneticRadarView(this)
         column.addView(radarView, fullWidth(270))
-        radarDirectionLabel = sensorValueText("DIRECTION: WAITING FOR CALIBRATION")
+        radarDirectionLabel = sensorValueText(getString(R.string.direction_waiting_calibration))
         column.addView(radarDirectionLabel, fullWidth(30))
         val sensorControls = horizontalRow()
         sensorControls.addView(
-            makeButton("START SCAN", Color.rgb(72, 105, 79), Color.WHITE) { startSensorScan() },
+            makeButton(getString(R.string.button_start_scan), Color.rgb(72, 105, 79), Color.WHITE) { startSensorScan() },
             equalWeight()
         )
         sensorControls.addView(
-            makeButton("CALIBRATE 20s", Color.rgb(105, 91, 57), Color.WHITE) { beginMagneticCalibration() },
+            makeButton(getString(R.string.button_calibrate), Color.rgb(105, 91, 57), Color.WHITE) { beginMagneticCalibration() },
             equalWeight()
         )
         sensorControls.addView(
-            makeButton("STOP", Color.rgb(65, 68, 70), Color.WHITE) { stopSensorScan() },
+            makeButton(getString(R.string.button_stop), Color.rgb(65, 68, 70), Color.WHITE) { stopSensorScan() },
             equalWeight()
         )
         column.addView(sensorControls, fullWidth(52))
         sensorLogLabel = TextView(this).apply {
-            text = if (sensorLogEntries.isEmpty()) "EVENT LOG: empty"
+            text = if (sensorLogEntries.isEmpty()) getString(R.string.sensor_event_log_empty)
                 else sensorLogEntries.joinToString("\n", prefix = "EVENT LOG\n")
             textSize = 9f
             setTextColor(Color.rgb(155, 164, 158))
@@ -624,7 +624,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(sensorLogLabel, fullWidth(100))
         val sensorNote = TextView(this).apply {
-            text = "Calibration averages the magnetic field vector for 20 seconds. Graph shows deviation from that baseline. Movement, magnets, metal, chargers and nearby electronics can cause changes; this is not a paranormal detector."
+            text = getString(R.string.sensor_note)
             textSize = 9f
             setTextColor(Color.rgb(155, 164, 158))
             gravity = Gravity.CENTER
@@ -633,7 +633,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(sensorNote, fullWidth(68))
 
 
-        column.addView(caption("OPTICAL & IR SENSOR • REAL CAMERA FEED"), fullWidth(30))
+        column.addView(caption(getString(R.string.camera_title)), fullWidth(30))
         val cameraPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -656,7 +656,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         previewFrame.addView(cameraProcessedImage, FrameLayout.LayoutParams(-1, -1))
         cameraStatusOverlay = TextView(this).apply {
-            text = "CAMERA OFF • PRESS CAM ON"
+            text = getString(R.string.camera_off_overlay)
             textSize = 10f
             setTextColor(Color.rgb(145, 255, 156))
             typeface = Typeface.MONOSPACE
@@ -665,7 +665,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         previewFrame.addView(cameraStatusOverlay, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
         cameraTelemetryLabel = TextView(this).apply {
-            text = "Δ MAG: -- µT   AUDIO: --   TIME: --:--:--"
+            text = getString(R.string.camera_telemetry_standby)
             textSize = 9f
             setTextColor(Color.rgb(145, 255, 156))
             typeface = Typeface.MONOSPACE
@@ -677,9 +677,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val cameraModesRow = horizontalRow()
         CameraMode.values().forEach { option ->
             val buttonLabel = when (option) {
-                CameraMode.RAW -> "RAW"
-                CameraMode.LOW_LIGHT -> "IR BOOST"
-                CameraMode.MOTION -> "MOTION"
+                CameraMode.RAW -> getString(R.string.camera_mode_raw)
+                CameraMode.LOW_LIGHT -> getString(R.string.camera_mode_ir)
+                CameraMode.MOTION -> getString(R.string.camera_mode_motion)
             }
             cameraModesRow.addView(makeButton(buttonLabel,
                 if (cameraMode == option) Color.rgb(55, 112, 65) else Color.rgb(48, 66, 54),
@@ -693,19 +693,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         cameraPanel.addView(cameraModesRow, fullWidth(44))
         val cameraActions = horizontalRow()
-        cameraToggleButton = makeButton("CAM ON", Color.rgb(48, 105, 60), Color.WHITE) {
+        cameraToggleButton = makeButton(getString(R.string.camera_button_on), Color.rgb(48, 105, 60), Color.WHITE) {
             if (cameraEnabled) {
                 stopCamera()
                 cameraStatusOverlay.text = "CAMERA OFF • PRESS CAM ON"
             } else requestCameraPermissionAndStart()
         }
         cameraActions.addView(cameraToggleButton, equalWeight())
-        cameraActions.addView(makeButton("SNAPSHOT", Color.rgb(94, 91, 52), Color.WHITE) {
+        cameraActions.addView(makeButton(getString(R.string.camera_snapshot), Color.rgb(94, 91, 52), Color.WHITE) {
             captureCameraSnapshot()
         }, equalWeight())
         cameraPanel.addView(cameraActions, fullWidth(48))
         val cameraNote = TextView(this).apply {
-            text = "LOW-LIGHT BOOST amplifies visible sensor pixels; it is not thermal imaging or true night vision. Results depend on the phone camera and available light."
+            text = getString(R.string.camera_note)
             textSize = 9f
             setTextColor(Color.rgb(158, 180, 160))
             gravity = Gravity.CENTER
@@ -714,7 +714,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         cameraPanel.addView(cameraNote, fullWidth(42))
         column.addView(cameraPanel, fullWidth(0))
 
-        val seekCaption = caption("PLAYBACK POSITION")
+        val seekCaption = caption(getString(R.string.playback_position))
         column.addView(seekCaption, fullWidth(26))
         seekBar = SeekBar(this).apply {
             max = 1000
@@ -744,7 +744,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             gravity = Gravity.CENTER_VERTICAL
         }
         playbackActions.addView(playbackTimeLabel, LinearLayout.LayoutParams(0, dp(42), 1f))
-        bottomPlayButton = makeButton("PLAY / PAUSE", Color.rgb(82, 105, 84), Color.WHITE) { togglePlayback() }.apply {
+        bottomPlayButton = makeButton(getString(R.string.button_play_pause), Color.rgb(82, 105, 84), Color.WHITE) { togglePlayback() }.apply {
             textSize = 11f
             minWidth = 0
             minimumWidth = 0
@@ -753,7 +753,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(playbackActions, fullWidth(44))
 
         selectedLabel = TextView(this).apply {
-            text = "NO RECORDING SELECTED"
+            text = getString(R.string.no_recording_selected).uppercase(Locale.getDefault())
             textSize = 12f
             setTextColor(Color.rgb(220, 222, 220))
             gravity = Gravity.CENTER_VERTICAL
@@ -762,14 +762,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(selectedLabel, fullWidth(34))
 
-        val listTitle = caption("RECORDINGS")
+        val listTitle = caption(getString(R.string.recordings_title))
         column.addView(listTitle, fullWidth(28))
         filesContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
         column.addView(filesContainer, fullWidth(0))
 
-        column.addView(caption("INVESTIGATION LOG • LAST 12 EVENTS"), fullWidth(30))
+        column.addView(caption(getString(R.string.investigation_log_title)), fullWidth(30))
         investigationLogContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(4), dp(4), dp(4), dp(8))
@@ -787,7 +787,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(note, fullWidth(48))
 
         val serviceDiagnostics = makeButton(
-            "MIC DIAGNOSTICS",
+            getString(R.string.microphone_diagnostics),
             Color.rgb(63, 72, 66),
             Color.rgb(205, 215, 205)
         ) {
@@ -886,7 +886,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (!sensorScanActive) startSensorScan()
         if (!sensorScanActive || magneticSensor == null) {
             sensorEventLabel.text = "EVENT: magnetometer unavailable"
-            Toast.makeText(this, "Magnetometer is unavailable on this device", Toast.LENGTH_LONG).show()
+            toast(getString(R.string.magnetometer_unavailable))
             return
         }
         calibrationStartedAt = SystemClock.elapsedRealtime()
@@ -1460,7 +1460,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun startCamera() {
         if (cameraEnabled) return
         cameraEnabled = true
-        cameraToggleButton.text = "CAM OFF"
+        cameraToggleButton.text = getString(R.string.camera_button_off)
         cameraPreview.visibility = View.VISIBLE
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
@@ -1487,7 +1487,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 Log.e("GHOST_HUNTER", "Camera start failed", error)
                 runOnUiThread {
                     cameraEnabled = false
-                    cameraToggleButton.text = "CAM ON"
+                    cameraToggleButton.text = getString(R.string.camera_button_on)
                     cameraStatusOverlay.text = "CAMERA ERROR • TRY AGAIN"
                     cameraProcessedImage.visibility = View.GONE
                     toast("Camera error: " + (error.message ?: "unavailable"))
