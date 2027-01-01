@@ -22,6 +22,7 @@ import android.util.Size
 import android.provider.MediaStore
 import android.content.ContentValues
 import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -1276,7 +1277,16 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             }
         }
         previousCameraLuma = luma
-        val bitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+        val sourceBitmap = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888)
+        val rotation = image.imageInfo.rotationDegrees
+        val bitmap = if (rotation == 0) {
+            sourceBitmap
+        } else {
+            val transform = Matrix().apply { postRotate(rotation.toFloat()) }
+            Bitmap.createBitmap(sourceBitmap, 0, 0, width, height, transform, true).also {
+                if (it !== sourceBitmap) sourceBitmap.recycle()
+            }
+        }
         runOnUiThread {
             if (cameraEnabled && cameraMode == selected && ::cameraProcessedImage.isInitialized) {
                 cameraProcessedImage.setImageBitmap(bitmap)
