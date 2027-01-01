@@ -66,6 +66,20 @@
     <string name="snapshot_failed">Не удалось сделать снимок: %1$s</string>
     <string name="audio_filter_disclaimer">ФИЛЬТР EVP влияет только на воспроизведение. Исходные записи не изменяются. Используйте наушники и сравнивайте NORMAL / VOICE / DETAIL. Фильтрация может выявить детали, но не доказывает, что звук является голосом.</string>
     <string name="auto_capture_note">Автозахват реагирует на резкие изменения уровня звука; он не распознаёт речь и не определяет паранормальную активность.</string>
+    <string name="previous">НАЗАД</string>
+    <string name="next">ДАЛЕЕ</string>
+    <string name="erase">УДАЛИТЬ</string>
+    <string name="no_events_yet">СОБЫТИЙ ПОКА НЕТ</string>
+    <string name="mic_scanner">СКАНЕР ДАТЧИКОВ • ДАННЫЕ УСТРОЙСТВА</string>
+    <string name="mode_sp_selected">SP — 6000 Гц</string>
+    <string name="mode_lp_selected">LP — 4000 Гц</string>
+    <string name="mode_wide_selected">WIDE — 24000 Гц WAV, запрос захвата 48000 Гц</string>
+    <string name="evp_filter_label">ФИЛЬТР EVP: %1$s</string>
+    <string name="evp_auto_capture_state">АВТОЗАХВАТ EVP: %1$s</string>
+    <string name="auto_capture_armed">АВТОЗАХВАТ АКТИВЕН • ожидание резких изменений звука</string>
+    <string name="auto_capture_disabled_status">АВТОЗАХВАТ ВЫКЛЮЧЕН</string>
+    <string name="diagnostics_title">ДИАГНОСТИКА МИКРОФОНОВ</string>
+    <string name="play">ПУСК</string>
     <string name="spectrum_note">VOICE-LIKE — простая оценка акустического рисунка, а не распознавание речи и не доказательство наличия голоса. Фоновый шум тоже может вызвать срабатывание.</string>
     <string name="camera_low_light_note">LOW-LIGHT BOOST усиливает пиксели видимого изображения; это не тепловизор и не настоящее ночное видение. Результат зависит от камеры телефона и освещения.</string>
 </resources>
