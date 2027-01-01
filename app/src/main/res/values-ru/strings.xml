@@ -7,7 +7,7 @@ IMA ADPCM 4 бита • Внутренняя память</string>
     <string name="folder">ПАПКА</string>
     <string name="rec">ЗАПИСЬ</string>
     <string name="stop">СТОП</string>
-    <string name="play_pause">ВОСПРОИЗВЕДЕНИЕ / ПАУЗА</string>
+    <string name="play_pause">ПЛЕЙ / ПАУЗА</string>
     <string name="play">ПУСК</string>
     <string name="pause">ПАУЗА</string>
     <string name="resume">ПРОДОЛЖИТЬ</string>
@@ -19,7 +19,7 @@ IMA ADPCM 4 бита • Внутренняя память</string>
     <string name="evp_auto_capture_off">АВТОЗАХВАТ EVP: ВЫКЛ.</string>
     <string name="evp_spectrum">СПЕКТР EVP • АНАЛИЗ ЗВУКА</string>
     <string name="compass_radar">КОМПАСНЫЙ РАДАР • ИЗМЕНЕНИЕ ПОЛЯ</string>
-    <string name="start_scan">НАЧАТЬ СКАНИРОВАНИЕ</string>
+    <string name="start_scan">СТАРТ СКАН</string>
     <string name="calibrate_20s">КАЛИБРОВКА 20 с</string>
     <string name="camera_panel">ОПТИЧЕСКИЙ И ИК-ДАТЧИК • КАМЕРА</string>
     <string name="camera_on">КАМЕРА ВКЛ.</string>
@@ -86,4 +86,29 @@ IMA ADPCM 4 бита • Внутренняя память</string>
 
     <string name="spectrum_note">VOICE-LIKE — простая оценка акустического рисунка, а не распознавание речи и не доказательство наличия голоса. Фоновый шум тоже может вызвать срабатывание.</string>
     <string name="camera_low_light_note">LOW-LIGHT BOOST усиливает пиксели видимого изображения; это не тепловизор и не настоящее ночное видение. Результат зависит от камеры телефона и освещения.</string>
+
+    <string name="swipe_navigation">СВАЙП ВЛЕВО / ВПРАВО</string>
+    <string name="scanner_stopped">СКАНЕР ОСТАНОВЛЕН</string>
+    <string name="scan_stopped_event">СОБЫТИЕ: сканирование остановлено</string>
+    <string name="sonar_live">СОНАР • АКТИВЕН</string>
+    <string name="sonar_standby">СОНАР • ОЖИДАНИЕ</string>
+    <string name="sonar_sweep">РАЗВЁРТКА 3.0с</string>
+    <string name="sonar_blips">МЕТКИ %1$d/8</string>
+    <string name="sonar_waiting">ОЖИДАНИЕ ДАННЫХ</string>
+    <string name="sonar_calibration_note">Калибровка усредняет вектор магнитного поля в течение 20 секунд. График показывает отклонение от базовой линии. Движение телефона, магниты, металл, зарядные устройства и расположенная рядом электроника могут вызывать изменения. Это не детектор паранормальной активности.</string>
+    <string name="camera_off_overlay">КАМЕРА ВЫКЛ. • НАЖМИТЕ «КАМЕРА ВКЛ.»</string>
+    <string name="camera_active_overlay">КАМЕРА ВКЛ. • %1$s</string>
+    <string name="camera_standby_telemetry">КАМЕРА ВЫКЛ. • Δ МАГ / АУДИО / ВРЕМЯ: ОЖИДАНИЕ</string>
+    <string name="camera_live_telemetry">Δ МАГ %1$s • АУДИО %2$s • %3$s • АКТИВНО</string>
+    <string name="camera_error_overlay">ОШИБКА КАМЕРЫ • ПОВТОРИТЕ ПОПЫТКУ</string>
+    <string name="log_manual_started">Начата ручная запись</string>
+    <string name="log_manual_saved">Ручная запись сохранена</string>
+    <string name="log_audio_trigger">Сработал порог уровня звука; буферизация фрагмента</string>
+    <string name="log_auto_saved">Автоматический аудиофрагмент сохранён</string>
+    <string name="log_calibration_started">Начата калибровка (20 с)</string>
+    <string name="log_scan_started">Сканирование запущено</string>
+    <string name="log_scan_stopped">Сканирование остановлено</string>
+    <string name="log_scan_failed">Ошибка запуска: магнитометр недоступен</string>
+    <string name="log_magnitude_change">Изменение магнитного поля: %.2f мкТл</string>
+
 </resources>
