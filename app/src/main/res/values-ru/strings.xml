@@ -112,4 +112,13 @@ IMA ADPCM 4 бита • Внутренняя память</string>
     <string name="log_magnitude_change">Изменение магнитного поля: %.2f мкТл</string>
 
     <string name="scan_waiting_event">СОБЫТИЕ: ожидание запуска сканирования</string>
+
+    <string name="scanner_running_compass">СКАНИРОВАНИЕ • МАГНИТОМЕТР + КОМПАС</string>
+    <string name="scanner_running_mag_only">СКАНИРОВАНИЕ • ТОЛЬКО МАГНИТОМЕТР</string>
+    <string name="scanner_no_magnetometer">ОШИБКА: НЕТ МАГНИТОМЕТРА</string>
+    <string name="scanner_already_running">СКАНЕР УЖЕ РАБОТАЕТ</string>
+    <string name="scan_active_event">СОБЫТИЕ: сканер активен</string>
+    <string name="scan_waiting_live_event">СОБЫТИЕ: ожидание первых данных</string>
+    <string name="scanner_unavailable_event">СОБЫТИЕ: магнитометр на устройстве недоступен</string>
+
 </resources>
