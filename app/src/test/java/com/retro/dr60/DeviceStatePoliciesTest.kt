@@ -41,7 +41,7 @@ class DeviceStatePoliciesTest {
     @Test
     fun cameraOverlayTracksOnAndOffTransitions() {
         val off = "КАМЕРА ВЫКЛ."
-        val activeFormat = "КАМЕРА ВКЛ. • %1$s"
+        val activeFormat = "КАМЕРА ВКЛ. • %1\$s"
         assertEquals(off, CameraStatusPolicy.overlay(false, "RAW", off, activeFormat))
         assertEquals("КАМЕРА ВКЛ. • MOTION", CameraStatusPolicy.overlay(true, "MOTION", off, activeFormat))
     }
