@@ -99,6 +99,8 @@ class MainActivity : Activity(), SensorEventListener {
     private lateinit var sensorLogLabel: TextView
     private var previousMagnetic: FloatArray? = null
     private var lastMagneticEventAt = 0L
+    private var lastMagneticSampleAt = 0L
+    private var magneticDataStale = false
     private var consecutiveMagneticHits = 0
     private var calibrationStartedAt = 0L
     private var calibrationCount = 0
@@ -112,6 +114,27 @@ class MainActivity : Activity(), SensorEventListener {
     private var baselineMagnitude = 0f
     private var baselineReady = false
     private val sensorLogEntries = mutableListOf<String>()
+    private val sensorHealthTicker = object : Runnable {
+        override fun run() {
+            if (!sensorScanActive) return
+            val now = SystemClock.elapsedRealtime()
+            val stale = lastMagneticSampleAt == 0L || now - lastMagneticSampleAt > 3000L
+            if (stale && !magneticDataStale) {
+                magneticDataStale = true
+                sensorStatusLabel.text = "NO LIVE MAGNETOMETER DATA"
+                sensorEventLabel.text = "EVENT: sensor data stopped / stale"
+                radarView.clearDetection()
+                addSensorLog("Warning: no fresh magnetometer samples")
+            } else if (!stale && magneticDataStale) {
+                magneticDataStale = false
+                sensorStatusLabel.text = "SCANNING • LIVE MAG DATA"
+                sensorEventLabel.text = "EVENT: live sensor data restored"
+                addSensorLog("Live magnetometer data restored")
+            }
+            ui.postDelayed(this, 1000L)
+        }
+    }
+
     private val calibrationTicker = object : Runnable {
         override fun run() {
             if (calibrationStartedAt <= 0L || !sensorScanActive) return
@@ -467,6 +490,10 @@ class MainActivity : Activity(), SensorEventListener {
             return
         }
         sensorScanActive = true
+        lastMagneticSampleAt = 0L
+        magneticDataStale = false
+        ui.removeCallbacks(sensorHealthTicker)
+        ui.post(sensorHealthTicker)
         previousMagnetic = null
         baselineReady = false
         calibrationStartedAt = 0L
@@ -555,6 +582,7 @@ class MainActivity : Activity(), SensorEventListener {
         if (!::sensorManager.isInitialized) return
         sensorManager.unregisterListener(this)
         sensorScanActive = false
+        ui.removeCallbacks(sensorHealthTicker)
         ui.removeCallbacks(calibrationTicker)
         calibrationStartedAt = 0L
         if (::sensorStatusLabel.isInitialized) sensorStatusLabel.text = "SCANNER STOPPED"
@@ -581,6 +609,7 @@ class MainActivity : Activity(), SensorEventListener {
             }
             Sensor.TYPE_MAGNETIC_FIELD -> {
                 if (event.values.size < 3) return
+                lastMagneticSampleAt = SystemClock.elapsedRealtime()
                 latestDeviceMagnetic[0] = event.values[0]; latestDeviceMagnetic[1] = event.values[1]; latestDeviceMagnetic[2] = event.values[2]
                 val magnitude = kotlin.math.sqrt(event.values[0]*event.values[0] + event.values[1]*event.values[1] + event.values[2]*event.values[2])
                 magneticLabel.text = String.format(Locale.US, "MAG FIELD: %.1f µT  X %.1f Y %.1f Z %.1f", magnitude, event.values[0], event.values[1], event.values[2])
