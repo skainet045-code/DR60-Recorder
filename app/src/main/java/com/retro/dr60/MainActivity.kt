@@ -89,6 +89,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var lcd: LcdView
     private lateinit var selectedLabel: TextView
     private lateinit var filesContainer: LinearLayout
+    private lateinit var investigationLogContainer: LinearLayout
+    private val investigationLogEntries = mutableListOf<String>()
     private lateinit var seekBar: SeekBar
 
     private val ui = Handler(Looper.getMainLooper())
@@ -260,6 +262,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
         buildInterface()
         refreshFiles()
+        loadInvestigationLog()
         ui.post(clockUpdater)
     }
 
@@ -654,6 +657,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             orientation = LinearLayout.VERTICAL
         }
         column.addView(filesContainer, fullWidth(0))
+
+        column.addView(caption("INVESTIGATION LOG • LAST 12 EVENTS"), fullWidth(30))
+        investigationLogContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(4), dp(4), dp(4), dp(8))
+            setBackgroundColor(Color.rgb(25, 31, 27))
+        }
+        column.addView(investigationLogContainer, fullWidth(0))
 
         val note = TextView(this).apply {
             text = "SP 6000 Hz  •  LP 4000 Hz  •  WIDE 24000 Hz\nWIDE: 48 kHz capture + ultrasonic heterodyne\nIMA ADPCM 4-bit WAV  •  Internal storage"
@@ -1077,6 +1088,80 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         return kb.toString() + " KB"
     }
 
+    private fun loadInvestigationLog() {
+        val logFile = File(rootFolder(), "investigation.log")
+        investigationLogEntries.clear()
+        if (logFile.exists()) investigationLogEntries.addAll(logFile.readLines().takeLast(12).asReversed())
+        refreshInvestigationLog()
+    }
+
+    private fun addInvestigationLog(type: String, detail: String, audioFile: File? = null) {
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(java.util.Date())
+        val relativePath = audioFile?.let { it.parentFile?.name + "/" + it.name } ?: ""
+        val entry = "$stamp|$type|$detail|$relativePath"
+        investigationLogEntries.add(0, entry)
+        while (investigationLogEntries.size > 12) investigationLogEntries.removeAt(investigationLogEntries.lastIndex)
+        try {
+            rootFolder().mkdirs()
+            File(rootFolder(), "investigation.log").appendText(entry + "\n")
+        } catch (error: Exception) {
+            Log.e("GHOST_HUNTER", "Could not write investigation log", error)
+        }
+        refreshInvestigationLog()
+    }
+
+    private fun refreshInvestigationLog() {
+        if (!::investigationLogContainer.isInitialized) return
+        investigationLogContainer.removeAllViews()
+        if (investigationLogEntries.isEmpty()) {
+            investigationLogContainer.addView(TextView(this).apply {
+                text = "NO EVENTS RECORDED YET"
+                textSize = 10f
+                setTextColor(Color.rgb(130, 155, 135))
+                typeface = Typeface.MONOSPACE
+                gravity = Gravity.CENTER
+                setPadding(0, dp(12), 0, dp(12))
+            }, fullWidth(38))
+            return
+        }
+        investigationLogEntries.forEach { entry ->
+            val parts = entry.split('|', limit = 4)
+            val stamp = parts.getOrNull(0).orEmpty()
+            val type = parts.getOrNull(1).orEmpty()
+            val detail = parts.getOrNull(2).orEmpty()
+            val path = parts.getOrNull(3).orEmpty()
+            val label = if (path.isNotBlank()) "$stamp  [$type]\n$detail\nAUDIO: $path" else "$stamp  [$type]\n$detail"
+            val row = TextView(this).apply {
+                text = label
+                textSize = 9f
+                setTextColor(if (path.isNotBlank()) Color.rgb(174, 245, 175) else Color.rgb(185, 196, 187))
+                typeface = Typeface.MONOSPACE
+                setPadding(dp(5), dp(7), dp(5), dp(7))
+                if (path.isNotBlank()) {
+                    isClickable = true
+                    setOnClickListener {
+                        val file = File(rootFolder(), path)
+                        if (file.exists()) {
+                            stopPlayback()
+                            folder = file.parentFile?.name ?: folder
+                            selectedFile = file
+                            playbackPosition = 0
+                            playbackSampleCount = 0
+                            playbackData = null
+                            seekBar.progress = 0
+                            refreshFiles()
+                            toast("Выбрана запись: \${file.name}")
+                        } else toast("Аудиофайл не найден: $path")
+                    }
+                }
+            }
+            investigationLogContainer.addView(row, fullWidth(0))
+            investigationLogContainer.addView(View(this).apply {
+                setBackgroundColor(Color.rgb(49, 72, 54))
+            }, LinearLayout.LayoutParams(-1, dp(1)))
+        }
+    }
+
     private fun updateSelectedLabel() {
         if (!::selectedLabel.isInitialized) return
         selectedLabel.text = selectedFile?.let {
@@ -1410,6 +1495,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         capture.takePicture(options, ContextCompat.getMainExecutor(this),
             object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                    addInvestigationLog("SNAPSHOT", "Camera snapshot saved: GHOST_HUNTER_$stamp.jpg")
                     toast("Snapshot saved to Pictures/GhostHunter with telemetry")
                 }
                 override fun onError(exception: ImageCaptureException) {
@@ -1489,6 +1575,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         recordingStartedAt = SystemClock.elapsedRealtime()
         recording = true
         lcd.isRecording = true
+        addInvestigationLog("REC START", "Manual recording started", target)
         refreshFiles()
 
         try {
@@ -1537,6 +1624,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                                 if (capture.started) {
                                     ui.post {
                                         if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = "EVENT DETECTED • buffering audio"
+                                        addInvestigationLog("EVP DETECTED", "Audio level trigger; buffering clip")
                                     }
                                 }
                                 val clip = capture.completed
@@ -1548,6 +1636,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                                         eventWriter.finish()
                                         ui.post {
                                             if (::autoCaptureStatus.isInitialized) autoCaptureStatus.text = "EVENT SAVED • " + eventFile.name
+                                            addInvestigationLog("EVP AUTO", "Automatic audio event saved", eventFile)
                                             refreshFiles()
                                             toast("EVP event saved: " + eventFile.name)
                                         }
@@ -1588,6 +1677,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     recordedMillis = (SystemClock.elapsedRealtime() - recordingStartedAt)
                         .coerceAtLeast(0L)
                     selectedFile = target
+                    addInvestigationLog("REC SAVED", "Manual recording saved", target)
                     playbackData = null
                     playbackSampleCount = 0
                     playbackPosition = 0
