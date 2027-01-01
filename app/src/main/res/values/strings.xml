@@ -145,4 +145,5 @@
     <string name="magnetic_graph_max">MAX %.1f</string>
     <string name="file_label">FILE</string>
     <string name="battery_label">BAT</string>
+    <string name="app_name">Ghost Hunter — EVP Recorder</string>
 </resources>
