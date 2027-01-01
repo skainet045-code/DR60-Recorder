@@ -215,4 +215,15 @@
     <string name="selected_recording_format">SELECTED: %1$s (%2$s)</string>
     <string name="event_log_prefix">EVENT LOG\n</string>
     <string name="unknown_error">unknown error</string>
+    <string name="sensor_status_scanning_compass">SCANNING • MAG + COMPASS</string>
+    <string name="sensor_status_scanning_mag">SCANNING • MAG ONLY</string>
+    <string name="sensor_status_no_magnetometer">ERROR: NO MAGNETOMETER</string>
+    <string name="radar_direction_stable">DIR: -- • FIELD STABLE</string>
+    <string name="radar_direction_active">AZIMUTH: %1$.0f° %2$s • CHANGE %3$.2f µT</string>
+    <string name="radar_direction_monitoring">DIR: %1$.0f° %2$s • MONITORING</string>
+    <string name="lcd_hold_on">HOLD ON</string>
+    <string name="lcd_hold_off">HOLD OFF</string>
+    <string name="lcd_rec">REC</string>
+    <string name="lcd_play">PLAY</string>
+    <string name="lcd_pause">PAUSE</string>
 </resources>
