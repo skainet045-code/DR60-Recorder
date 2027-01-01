@@ -1,0 +1,11 @@
+# Ghost Hunter Stability Audit — Design
+
+**Intent:** Correct audio metadata and verification, prevent file collisions and stale playback state, separate sensor scan from calibration, and close diagnostics, camera, lifecycle and UI gaps in the current DR-60 interface.
+
+**Approaches:** (1) Replace the app with Compose/ViewModel — rejected as disproportionate and risky. (2) Keep the single Kotlin Activity and Android Views, extract only testable recording-storage primitives, and use StateFlow for selected recording — chosen to preserve the retro UI and minimize regression risk. (3) Keep all state as independent mutable Activity fields — rejected because the reported selection/timer drift would remain easy to reintroduce.
+
+**Design:** Preserve folders A–D under the existing private DR60 root, but reserve filenames atomically. Keep IMA ADPCM WAV format and validate blocks, RIFF/fact/data sizes, sample rate and decoded sample count with JVM tests. Report the actual AudioRecord capture rate and ensure DSP uses it. WIDE remains 48 kHz capture translated/downsampled to a 24 kHz mono WAV; a five-second IMA ADPCM file should be approximately 61.7 KB, not 20 KB. Use StateFlow as the selected-recording source of truth, reset elapsed/progress on folder changes, and add bottom playback controls/time. Seed the live magnetic baseline from the first sample; only explicit CALIBRATE runs 20-second calibration, and stale-data checks get startup grace. Add safe microphone metadata formatting, interactive LCD HOLD, battery percentage, camera preview clearing, lifecycle cleanup, and a single replaceable Toast. Move user-visible Russian status, error and confirmation strings into English-default and Russian locale resources.
+
+**Constraints:** Keep minSdk 26, compileSdk 35, Kotlin/JVM 17, CameraX 1.5.3, the current audio file compatibility and retro design. Do not claim software gain increases physical mic sensitivity or that WIDE proves the phone captures ultrasonic frequencies.
+
+**Validation:** Add JVM tests for the real IMA ADPCM writer/reader at 4,000, 6,000 and 24,000 Hz, file duration/header/size, and folder isolation/atomic allocation; run unit tests and assembleDebug in GitHub Actions on this audit branch.

@@ -4,9 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.pm.PackageManager
+import android.content.Intent
 import kotlin.math.pow
 import java.util.concurrent.Executors
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.camera.view.PreviewView
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.core.Preview
@@ -43,11 +45,13 @@ import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Bundle
+import android.os.BatteryManager
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -69,6 +73,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 import kotlin.random.Random
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity(), SensorEventListener {
 
@@ -92,6 +97,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var investigationLogContainer: LinearLayout
     private val investigationLogEntries = mutableListOf<String>()
     private lateinit var seekBar: SeekBar
+    private lateinit var playbackTimeLabel: TextView
+    private lateinit var playbackToggleButton: Button
 
     private val ui = Handler(Looper.getMainLooper())
     private var mode = RecordMode.SP
@@ -102,7 +109,20 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var autoCaptureButton: Button
     private lateinit var autoCaptureStatus: TextView
     private var folder = "A"
-    private var selectedFile: File? = null
+    private val selectedByFolder = mutableMapOf<String, File>()
+    private val selectedRecordingState = MutableStateFlow<File?>(null)
+    private var selectedFile: File?
+        get() = selectedRecordingState.value
+        set(value) {
+            selectedRecordingState.value = value
+            if (value == null) selectedByFolder.remove(folder)
+            else selectedByFolder[folder] = value
+        }
+    private var currentToast: Toast? = null
+    private var holdEnabled = false
+    private var batteryLevel = -1
+    private var batteryRefreshAt = 0L
+    private var actualInputSampleRate = 0
 
     @Volatile private var recording = false
     @Volatile private var recordingStartedAt = 0L
@@ -121,12 +141,16 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private lateinit var cameraPermissionLauncher: ActivityResultLauncher<String>
     @Volatile private var cameraMode = CameraMode.RAW
     private var previousCameraLuma: ByteArray? = null
+    @Volatile private var latestProcessedCameraBitmap: Bitmap? = null
     private lateinit var cameraPreview: PreviewView
     private lateinit var cameraProcessedImage: ImageView
     private lateinit var cameraTelemetryLabel: TextView
     private lateinit var cameraStatusOverlay: TextView
     private lateinit var cameraToggleButton: Button
     private var latestMagneticDeviation = 0f
+    private var currentUiPage = 0
+    private lateinit var uiPages: List<ScrollView>
+    private lateinit var pageDots: TextView
 
     private lateinit var sensorManager: SensorManager
     private var sensorScanActive = false
@@ -154,6 +178,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var previousMagnetic: FloatArray? = null
     private var lastMagneticEventAt = 0L
     private var lastMagneticSampleAt = 0L
+    private var sensorScanStartedAt = 0L
     private var magneticDataStale = false
     private var consecutiveMagneticHits = 0
     private var calibrationStartedAt = 0L
@@ -167,12 +192,14 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private var baselineZ = 0f
     private var baselineMagnitude = 0f
     private var baselineReady = false
+    private var baselineUsesWorldCoordinates = false
     private val sensorLogEntries = mutableListOf<String>()
     private val sensorHealthTicker = object : Runnable {
         override fun run() {
             if (!sensorScanActive) return
             val now = SystemClock.elapsedRealtime()
-            val stale = lastMagneticSampleAt == 0L || now - lastMagneticSampleAt > 3000L
+            val stale = now - sensorScanStartedAt > 3000L &&
+                (lastMagneticSampleAt == 0L || now - lastMagneticSampleAt > 3000L)
             if (stale && !magneticDataStale) {
                 magneticDataStale = true
                 sensorStatusLabel.text = "NO LIVE MAGNETOMETER DATA"
@@ -224,10 +251,25 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             lcd.isRecording = recording
             lcd.isPlaying = playbackThread?.isAlive == true && !playbackPaused
             val total = playbackSampleCount
-            if (total > 0 && !recording && playbackData != null && !seekBar.isPressed) {
-                seekBar.progress = ((playbackPosition.toFloat() / total) * 1000f)
-                    .toInt().coerceIn(0, 1000)
+            if (total > 0 && !recording) {
+                val totalMillis = total.toLong() * 1000L / max(1, playbackRate)
+                val positionMillis = playbackPosition.toLong() * 1000L / max(1, playbackRate)
+                playbackTimeLabel.text = formatTime(positionMillis) + " / " + formatTime(totalMillis)
+                if (!seekBar.isPressed) {
+                    seekBar.progress = ((playbackPosition.toFloat() / total) * 1000f)
+                        .toInt().coerceIn(0, 1000)
+                }
+            } else if (::playbackTimeLabel.isInitialized) {
+                playbackTimeLabel.text = "00:00 / --:--"
             }
+            if (::playbackToggleButton.isInitialized) {
+                playbackToggleButton.text = when {
+                    playbackThread?.isAlive == true && !playbackPaused -> "PAUSE"
+                    playbackThread?.isAlive == true && playbackPaused -> "RESUME"
+                    else -> "PLAY"
+                }
+            }
+            updateBatteryIndicator()
             lcd.invalidate()
             if (::cameraTelemetryLabel.isInitialized) updateCameraTelemetry()
             ui.postDelayed(this, 180L)
@@ -243,7 +285,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 startRecording()
             } else {
                 pendingPermissionStart = false
-                toast("Разрешение на микрофон не предоставлено")
+                toast(getString(R.string.microphone_permission_denied))
             }
         }
         cameraPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -252,7 +294,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 startCamera()
             } else {
                 pendingCameraPermission = false
-                toast("Разрешение CAMERA не предоставлено")
+                toast(getString(R.string.camera_permission_denied))
             }
         }
         sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
@@ -263,26 +305,35 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         buildInterface()
         refreshFiles()
         loadInvestigationLog()
-        ui.post(clockUpdater)
+        updateBatteryIndicator(force = true)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::lcd.isInitialized) {
+            ui.removeCallbacks(clockUpdater)
+            ui.post(clockUpdater)
+        }
+    }
+
+    override fun onStop() {
+        ui.removeCallbacks(clockUpdater)
+        stopAll()
+        stopSensorScan()
+        stopCamera(clearPendingPermission = false)
+        super.onStop()
     }
 
     override fun onDestroy() {
         ui.removeCallbacks(clockUpdater)
+        ui.removeCallbacks(sensorHealthTicker)
+        ui.removeCallbacks(calibrationTicker)
+        stopAll()
         stopSensorScan()
         stopCamera()
-        cameraExecutor.shutdown()
-        recording = false
-        playbackStopRequested = true
-        try {
-            audioRecord?.stop()
-        } catch (_: Exception) {
-        }
-        try {
-            recordThread?.join(1200L)
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-        }
-        stopPlayback()
+        cameraExecutor.shutdownNow()
+        currentToast?.cancel()
+        currentToast = null
         super.onDestroy()
     }
 
@@ -294,7 +345,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(16), dp(12), dp(16), dp(22))
+            setPadding(dp(16), dp(12), dp(16), dp(40))
         }
         page.addView(column)
         ViewCompat.setOnApplyWindowInsetsListener(page) { _, windowInsets ->
@@ -304,7 +355,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 dp(16),
                 dp(12) + statusBarInset,
                 dp(16),
-                dp(22) + navigationBarInset
+                dp(40) + navigationBarInset
             )
             windowInsets
         }
@@ -341,17 +392,20 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(lcd, lcdParams)
 
-        val folderCaption = caption("FOLDER")
+        val folderCaption = caption(getString(R.string.folder))
         column.addView(folderCaption, fullWidth(24))
         val folders = horizontalRow()
         listOf("A", "B", "C", "D").forEach { name ->
             folders.addView(makeButton(name, Color.rgb(96, 101, 104), Color.WHITE) {
-                if (recording) {
-                    toast("Остановите запись перед сменой папки")
+                if (holdEnabled) {
+                    toast(getString(R.string.hold_unlock_controls))
+                } else if (recording) {
+                    toast(getString(R.string.stop_recording_before_folder_change))
                 } else {
                     stopPlayback()
                     folder = name
-                    selectedFile = null
+                    selectedFile = selectedByFolder[name]?.takeIf { it.exists() }
+                    resetPlaybackSelectionState()
                     refreshFiles()
                 }
             }, equalWeight())
@@ -368,15 +422,15 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     Color.WHITE
                 ) {
                     if (recording) {
-                        toast("Режим нельзя менять во время записи")
+                        toast(getString(R.string.mode_cannot_change_while_recording))
                     } else {
                         mode = option
                         lcd.modeLabel = mode.label
                         toast(
                             when (mode) {
-                                RecordMode.SP -> "SP — 6000 Hz"
-                                RecordMode.LP -> "LP — 4000 Hz"
-                                RecordMode.WIDE -> "WIDE — 24000 Hz WAV, 48000 Hz capture"
+                                RecordMode.SP -> getString(R.string.mode_sp_selected)
+                                RecordMode.LP -> getString(R.string.mode_lp_selected)
+                                RecordMode.WIDE -> getString(R.string.mode_wide_selected)
                             }
                         )
                         buildInterfaceModeRefresh()
@@ -389,46 +443,50 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         val recordControls = horizontalRow()
         recordControls.addView(
-            makeButton("REC", Color.rgb(154, 47, 43), Color.WHITE) { requestRecordPermissionAndStart() },
+            makeButton(getString(R.string.rec), Color.rgb(154, 47, 43), Color.WHITE) {
+            if (holdEnabled) toast(getString(R.string.hold_unlock_controls)) else requestRecordPermissionAndStart()
+        },
             equalWeight()
         )
         recordControls.addView(
-            makeButton("STOP", Color.rgb(65, 68, 70), Color.WHITE) { stopAll() },
+            makeButton(getString(R.string.stop), Color.rgb(65, 68, 70), Color.WHITE) {
+                if (holdEnabled) toast(getString(R.string.hold_unlock_controls)) else stopAll()
+            },
             equalWeight()
         )
         recordControls.addView(
-            makeButton("PLAY / PAUSE", Color.rgb(82, 105, 84), Color.WHITE) { togglePlayback() },
+            makeButton(getString(R.string.play_pause), Color.rgb(82, 105, 84), Color.WHITE) { togglePlayback() },
             equalWeight()
         )
         column.addView(recordControls, fullWidth(58))
 
-        evpFilterButton = makeButton("EVP FILTER: NORMAL", Color.rgb(65, 91, 73), Color.WHITE) {
+        evpFilterButton = makeButton(getString(R.string.evp_filter_normal), Color.rgb(65, 91, 73), Color.WHITE) {
             if (playbackThread?.isAlive == true) {
-                toast("Остановите воспроизведение перед сменой фильтра")
+                toast(getString(R.string.stop_playback_before_filter_change))
             } else {
                 playbackEnhancement = when (playbackEnhancement) {
                     PlaybackEnhancement.NORMAL -> PlaybackEnhancement.VOICE
                     PlaybackEnhancement.VOICE -> PlaybackEnhancement.DETAIL
                     PlaybackEnhancement.DETAIL -> PlaybackEnhancement.NORMAL
                 }
-                evpFilterButton.text = "EVP FILTER: ${playbackEnhancement.label}"
+                evpFilterButton.text = getString(R.string.evp_filter_label, playbackEnhancement.label)
                 toast(when (playbackEnhancement) {
-                    PlaybackEnhancement.NORMAL -> "Исходное звучание без фильтра"
-                    PlaybackEnhancement.VOICE -> "VOICE: полоса речи + мягкая нормализация"
-                    PlaybackEnhancement.DETAIL -> "DETAIL: подчёркнуты средние и высокие частоты"
+                    PlaybackEnhancement.NORMAL -> getString(R.string.filter_normal_toast)
+                    PlaybackEnhancement.VOICE -> getString(R.string.filter_voice_toast)
+                    PlaybackEnhancement.DETAIL -> getString(R.string.filter_detail_toast)
                 })
             }
         }
         column.addView(evpFilterButton, fullWidth(48))
-        autoCaptureButton = makeButton("EVP AUTO CAPTURE: OFF", Color.rgb(65, 82, 70), Color.WHITE) {
+        autoCaptureButton = makeButton(getString(R.string.evp_auto_capture_off), Color.rgb(65, 82, 70), Color.WHITE) {
             autoCaptureEnabled = !autoCaptureEnabled
-            autoCaptureButton.text = "EVP AUTO CAPTURE: " + if (autoCaptureEnabled) "ON" else "OFF"
-            autoCaptureStatus.text = if (autoCaptureEnabled) "AUTO CAPTURE ARMED • waiting for sudden audio changes" else "AUTO CAPTURE DISABLED"
-            toast(if (autoCaptureEnabled) "EVP Auto Capture включён" else "EVP Auto Capture выключен")
+            autoCaptureButton.text = getString(R.string.evp_auto_capture_state, if (autoCaptureEnabled) "ON" else "OFF")
+            autoCaptureStatus.text = getString(if (autoCaptureEnabled) R.string.auto_capture_armed else R.string.auto_capture_disabled_status)
+            toast(getString(if (autoCaptureEnabled) R.string.auto_capture_enabled else R.string.auto_capture_disabled))
         }
         column.addView(autoCaptureButton, fullWidth(46))
         autoCaptureStatus = TextView(this).apply {
-            text = "AUTO CAPTURE DISABLED"
+            text = getString(R.string.auto_capture_disabled_status)
             textSize = 9f
             setTextColor(Color.rgb(155, 164, 158))
             typeface = Typeface.MONOSPACE
@@ -436,7 +494,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(autoCaptureStatus, fullWidth(25))
         val audioNote = TextView(this).apply {
-            text = "EVP FILTER affects playback only. Original recordings stay unchanged. Use headphones and compare NORMAL / VOICE / DETAIL; filtering can reveal details but cannot prove a sound is a voice."
+            text = getString(R.string.audio_filter_disclaimer)
             textSize = 9f
             setTextColor(Color.rgb(155, 164, 158))
             gravity = Gravity.CENTER
@@ -444,11 +502,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(audioNote, fullWidth(42))
 
-        column.addView(caption("EVP SPECTRUM • LIVE AUDIO ANALYSIS"), fullWidth(28))
+        column.addView(caption(getString(R.string.evp_spectrum)), fullWidth(28))
         evpSpectrumView = EvpSpectrumView(this)
         column.addView(evpSpectrumView, fullWidth(142))
         val spectrumNote = TextView(this).apply {
-            text = "VOICE-LIKE is a simple acoustic pattern estimate, not speech recognition or proof of a voice. Background noise can trigger it."
+            text = getString(R.string.spectrum_note)
             textSize = 9f
             setTextColor(Color.rgb(155, 164, 158))
             gravity = Gravity.CENTER
@@ -458,15 +516,17 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
         val navigation = horizontalRow()
         navigation.addView(
-            makeButton("PREV", Color.rgb(111, 115, 117), Color.WHITE) { moveSelection(-1) },
+            makeButton(getString(R.string.previous), Color.rgb(111, 115, 117), Color.WHITE) { moveSelection(-1) },
             equalWeight()
         )
         navigation.addView(
-            makeButton("NEXT", Color.rgb(111, 115, 117), Color.WHITE) { moveSelection(1) },
+            makeButton(getString(R.string.next), Color.rgb(111, 115, 117), Color.WHITE) { moveSelection(1) },
             equalWeight()
         )
         navigation.addView(
-            makeButton("ERASE", Color.rgb(119, 73, 61), Color.WHITE) { confirmErase() },
+            makeButton(getString(R.string.delete), Color.rgb(119, 73, 61), Color.WHITE) {
+                if (holdEnabled) toast(getString(R.string.hold_unlock_controls)) else confirmErase()
+            },
             equalWeight()
         )
         column.addView(navigation, fullWidth(54))
@@ -500,22 +560,22 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(magneticBaselineLabel, fullWidth(27))
         magneticGraph = MagneticGraphView(this)
         column.addView(magneticGraph, fullWidth(118))
-        column.addView(caption("COMPASS RADAR • MAGNETIC FIELD CHANGE"), fullWidth(28))
+        column.addView(caption(getString(R.string.compass_radar)), fullWidth(28))
         radarView = MagneticRadarView(this)
         column.addView(radarView, fullWidth(270))
         radarDirectionLabel = sensorValueText("DIRECTION: WAITING FOR CALIBRATION")
         column.addView(radarDirectionLabel, fullWidth(30))
         val sensorControls = horizontalRow()
         sensorControls.addView(
-            makeButton("START SCAN", Color.rgb(72, 105, 79), Color.WHITE) { startSensorScan() },
+            makeButton(getString(R.string.start_scan), Color.rgb(72, 105, 79), Color.WHITE) { startSensorScan() },
             equalWeight()
         )
         sensorControls.addView(
-            makeButton("CALIBRATE 20s", Color.rgb(105, 91, 57), Color.WHITE) { beginMagneticCalibration() },
+            makeButton(getString(R.string.calibrate_20s), Color.rgb(105, 91, 57), Color.WHITE) { beginMagneticCalibration() },
             equalWeight()
         )
         sensorControls.addView(
-            makeButton("STOP", Color.rgb(65, 68, 70), Color.WHITE) { stopSensorScan() },
+            makeButton(getString(R.string.stop), Color.rgb(65, 68, 70), Color.WHITE) { stopSensorScan() },
             equalWeight()
         )
         column.addView(sensorControls, fullWidth(52))
@@ -538,7 +598,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(sensorNote, fullWidth(68))
 
 
-        column.addView(caption("OPTICAL & IR SENSOR • REAL CAMERA FEED"), fullWidth(30))
+        val cameraPageStart = caption(getString(R.string.camera_panel))
+        column.addView(cameraPageStart, fullWidth(30))
         val cameraPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(8), dp(8), dp(8), dp(8))
@@ -552,6 +613,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         cameraPreview = PreviewView(this).apply {
             implementationMode = PreviewView.ImplementationMode.COMPATIBLE
             scaleType = PreviewView.ScaleType.FILL_CENTER
+            visibility = View.GONE
         }
         previewFrame.addView(cameraPreview, FrameLayout.LayoutParams(-1, -1))
         cameraProcessedImage = ImageView(this).apply {
@@ -592,25 +654,27 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             ) {
                 cameraMode = option
                 previousCameraLuma = null
+        latestProcessedCameraBitmap?.recycle()
+        latestProcessedCameraBitmap = null
                 cameraProcessedImage.visibility = if (cameraEnabled && option != CameraMode.RAW) View.VISIBLE else View.GONE
                 if (option == CameraMode.RAW) cameraProcessedImage.setImageBitmap(null)
             }, equalWeight())
         }
         cameraPanel.addView(cameraModesRow, fullWidth(44))
         val cameraActions = horizontalRow()
-        cameraToggleButton = makeButton("CAM ON", Color.rgb(48, 105, 60), Color.WHITE) {
+        cameraToggleButton = makeButton(getString(R.string.camera_on), Color.rgb(48, 105, 60), Color.WHITE) {
             if (cameraEnabled) {
                 stopCamera()
                 cameraStatusOverlay.text = "CAMERA OFF • PRESS CAM ON"
             } else requestCameraPermissionAndStart()
         }
         cameraActions.addView(cameraToggleButton, equalWeight())
-        cameraActions.addView(makeButton("SNAPSHOT", Color.rgb(94, 91, 52), Color.WHITE) {
+        cameraActions.addView(makeButton("SAVE PHOTO", Color.rgb(94, 91, 52), Color.WHITE) {
             captureCameraSnapshot()
         }, equalWeight())
         cameraPanel.addView(cameraActions, fullWidth(48))
         val cameraNote = TextView(this).apply {
-            text = "LOW-LIGHT BOOST amplifies visible sensor pixels; it is not thermal imaging or true night vision. Results depend on the phone camera and available light."
+            text = getString(R.string.camera_low_light_note)
             textSize = 9f
             setTextColor(Color.rgb(158, 180, 160))
             gravity = Gravity.CENTER
@@ -619,8 +683,22 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         cameraPanel.addView(cameraNote, fullWidth(42))
         column.addView(cameraPanel, fullWidth(0))
 
-        val seekCaption = caption("PLAYBACK POSITION")
-        column.addView(seekCaption, fullWidth(26))
+        val playbackPageStart = horizontalRow()
+        val playbackHeader = playbackPageStart
+        playbackHeader.addView(caption(getString(R.string.playback_position)), LinearLayout.LayoutParams(0, dp(38), 1f))
+        playbackTimeLabel = TextView(this).apply {
+            text = "00:00 / --:--"
+            textSize = 10f
+            setTextColor(Color.rgb(184, 255, 142))
+            typeface = Typeface.MONOSPACE
+            gravity = Gravity.CENTER
+        }
+        playbackHeader.addView(playbackTimeLabel, LinearLayout.LayoutParams(dp(112), dp(38)))
+        playbackToggleButton = makeButton(getString(R.string.play), Color.rgb(72, 105, 79), Color.WHITE) {
+            togglePlayback()
+        }.apply { textSize = 10f }
+        playbackHeader.addView(playbackToggleButton, LinearLayout.LayoutParams(dp(78), dp(38)))
+        column.addView(playbackHeader, fullWidth(42))
         seekBar = SeekBar(this).apply {
             max = 1000
             progress = 0
@@ -642,7 +720,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(seekBar, fullWidth(46))
 
         selectedLabel = TextView(this).apply {
-            text = "Нет выбранной записи"
+            text = getString(R.string.no_recording_selected)
             textSize = 12f
             setTextColor(Color.rgb(220, 222, 220))
             gravity = Gravity.CENTER_VERTICAL
@@ -651,14 +729,23 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(selectedLabel, fullWidth(34))
 
-        val listTitle = caption("RECORDINGS")
+        val shareRecordingButton = makeButton(
+            "SHARE RECORDING",
+            Color.rgb(65, 91, 73),
+            Color.WHITE
+        ) {
+            shareSelectedRecording()
+        }
+        column.addView(shareRecordingButton, fullWidth(46))
+
+        val listTitle = caption(getString(R.string.recordings))
         column.addView(listTitle, fullWidth(28))
         filesContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
         }
         column.addView(filesContainer, fullWidth(0))
 
-        column.addView(caption("INVESTIGATION LOG • LAST 12 EVENTS"), fullWidth(30))
+        column.addView(caption(getString(R.string.investigation_log)), fullWidth(30))
         investigationLogContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(4), dp(4), dp(4), dp(8))
@@ -667,7 +754,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(investigationLogContainer, fullWidth(0))
 
         val note = TextView(this).apply {
-            text = "SP 6000 Hz  •  LP 4000 Hz  •  WIDE 24000 Hz\nWIDE: 48 kHz capture + ultrasonic heterodyne\nIMA ADPCM 4-bit WAV  •  Internal storage"
+            text = getString(R.string.audio_format_note)
             textSize = 10f
             setTextColor(Color.rgb(165, 170, 169))
             gravity = Gravity.CENTER
@@ -676,7 +763,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         column.addView(note, fullWidth(48))
 
         val serviceDiagnostics = makeButton(
-            "MIC DIAGNOSTICS",
+            getString(R.string.mic_diagnostics),
             Color.rgb(63, 72, 66),
             Color.rgb(205, 215, 205)
         ) {
@@ -694,8 +781,194 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         column.addView(serviceDiagnostics, serviceParams)
 
-        setContentView(page)
-        ViewCompat.requestApplyInsets(page)
+        // Split the existing controls into three independent, vertically scrollable pages.
+        // Keep the existing views and listeners intact; only their containers change.
+        val originalChildren = (0 until column.childCount).map { column.getChildAt(it) }
+        val pageColumns = List(3) {
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPadding(dp(16), dp(12), dp(16), dp(40))
+            }
+        }
+        pageColumns[1].addView(pageHeading("MAGNETIC SONAR", "REAL SENSOR SCANNER"))
+        pageColumns[2].addView(pageHeading("CAMERA SYSTEM", "RAW • LOW-LIGHT • MOTION"))
+
+        var destinationPage = 0
+        originalChildren.forEach { child ->
+            when (child) {
+                scannerTitle -> destinationPage = 1
+                cameraPageStart -> destinationPage = 2
+                playbackPageStart -> destinationPage = 0
+            }
+            column.removeView(child)
+            pageColumns[destinationPage].addView(child)
+        }
+
+        val pageScrolls = pageColumns.map { pageColumn ->
+            ScrollView(this).apply {
+                setBackgroundColor(Color.rgb(48, 51, 54))
+                isFillViewport = true
+                isVerticalScrollBarEnabled = false
+                addView(pageColumn)
+                ViewCompat.setOnApplyWindowInsetsListener(this) { _, windowInsets ->
+                    val statusBarInset = windowInsets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+                    val navigationBarInset = windowInsets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+                    pageColumn.setPadding(
+                        dp(16),
+                        dp(12) + statusBarInset,
+                        dp(16),
+                        dp(40) + navigationBarInset
+                    )
+                    windowInsets
+                }
+            }
+        }
+        uiPages = pageScrolls
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(48, 51, 54))
+        }
+        val swipeHost = SwipeHost(this) { delta ->
+            showUiPage(currentUiPage + delta)
+        }
+        val pageFrame = FrameLayout(this)
+        pageScrolls.forEachIndexed { index, scroll ->
+            pageFrame.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+            scroll.visibility = if (index == currentUiPage) View.VISIBLE else View.GONE
+        }
+        swipeHost.addView(pageFrame, FrameLayout.LayoutParams(-1, -1))
+        root.addView(swipeHost, LinearLayout.LayoutParams(-1, 0, 1f))
+
+        val pageNavigation = horizontalRow()
+        val pageNames = listOf("1  EVP", "2  SONAR", "3  CAMERA")
+        pageNames.forEachIndexed { index, label ->
+            pageNavigation.addView(
+                makeButton(label, Color.rgb(55, 86, 63), Color.rgb(205, 235, 205)) {
+                    showUiPage(index)
+                },
+                equalWeight()
+            )
+        }
+        pageDots = TextView(this).apply {
+            textSize = 10f
+            letterSpacing = 0.18f
+            gravity = Gravity.CENTER
+            typeface = Typeface.MONOSPACE
+            setTextColor(Color.rgb(184, 255, 142))
+            setPadding(0, dp(2), 0, dp(5))
+        }
+        val footer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(3), dp(12), dp(4))
+            setBackgroundColor(Color.rgb(35, 40, 38))
+            addView(pageNavigation, fullWidth(43))
+            addView(pageDots, fullWidth(18))
+        }
+        root.addView(footer, LinearLayout.LayoutParams(-1, -2))
+
+        // Android edge-to-edge: reserve the system navigation-bar area below
+        // the page switcher so the footer never covers the app or system UI.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { _, windowInsets ->
+            val navigationBarInset = windowInsets.getInsets(
+                WindowInsetsCompat.Type.navigationBars()
+            ).bottom
+            footer.setPadding(
+                dp(12),
+                dp(3),
+                dp(12),
+                dp(4) + navigationBarInset
+            )
+            windowInsets
+        }
+
+        setContentView(root)
+        ViewCompat.requestApplyInsets(root)
+        showUiPage(currentUiPage)
+    }
+
+    private fun pageHeading(title: String, subtitle: String): View {
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(10))
+            addView(TextView(this@MainActivity).apply {
+                text = title
+                textSize = 21f
+                letterSpacing = 0.12f
+                gravity = Gravity.CENTER
+                typeface = Typeface.create("monospace", Typeface.BOLD)
+                setTextColor(Color.rgb(184, 255, 142))
+            }, fullWidth(36))
+            addView(TextView(this@MainActivity).apply {
+                text = subtitle
+                textSize = 9f
+                letterSpacing = 0.12f
+                gravity = Gravity.CENTER
+                typeface = Typeface.MONOSPACE
+                setTextColor(Color.rgb(155, 190, 160))
+            }, fullWidth(22))
+        }
+    }
+
+    private fun showUiPage(index: Int) {
+        if (!::uiPages.isInitialized || !::pageDots.isInitialized) return
+        currentUiPage = index.coerceIn(0, uiPages.lastIndex)
+        uiPages.forEachIndexed { pageIndex, page ->
+            page.visibility = if (pageIndex == currentUiPage) View.VISIBLE else View.GONE
+        }
+        pageDots.text = when (currentUiPage) {
+            0 -> "●  ○  ○     SWIPE LEFT / RIGHT"
+            1 -> "○  ●  ○     SWIPE LEFT / RIGHT"
+            else -> "○  ○  ●     SWIPE LEFT / RIGHT"
+        }
+    }
+
+    private inner class SwipeHost(
+        context: android.content.Context,
+        private val onSwipe: (Int) -> Unit
+    ) : FrameLayout(context) {
+        private var downX = 0f
+        private var downY = 0f
+        private var swipeDetected = false
+
+        override fun onInterceptTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = event.x
+                    downY = event.y
+                    swipeDetected = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = event.x - downX
+                    val dy = event.y - downY
+                    if (kotlin.math.abs(dx) > dp(14) && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.25f) {
+                        swipeDetected = true
+                        return true
+                    }
+                }
+            }
+            return super.onInterceptTouchEvent(event)
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_UP -> {
+                    if (swipeDetected) {
+                        val dx = event.x - downX
+                        if (kotlin.math.abs(dx) > dp(55)) onSwipe(if (dx < 0f) 1 else -1)
+                    }
+                    swipeDetected = false
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    swipeDetected = false
+                    return true
+                }
+            }
+            return swipeDetected || super.onTouchEvent(event)
+        }
     }
 
     private fun buildInterfaceModeRefresh() {
@@ -726,11 +999,13 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         sensorScanActive = true
         lastMagneticSampleAt = 0L
+        sensorScanStartedAt = SystemClock.elapsedRealtime()
         magneticDataStale = false
         ui.removeCallbacks(sensorHealthTicker)
         ui.post(sensorHealthTicker)
         previousMagnetic = null
         baselineReady = false
+        baselineUsesWorldCoordinates = false
         calibrationStartedAt = 0L
         calibrationCount = 0
         calibrationX = 0.0
@@ -761,8 +1036,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         sensorStatusLabel.text = if (magneticRegistered) {
             if (rotationRegistered) "SCANNING • MAG + COMPASS" else "SCANNING • MAG ONLY"
         } else "ERROR: NO MAGNETOMETER"
-        sensorEventLabel.text = if (magneticRegistered) "EVENT: calibrate before monitoring" else "EVENT: this device has no magnetometer"
-        magneticBaselineLabel.text = if (magneticRegistered) "BASELINE: press CALIBRATE 20s" else "BASELINE: unavailable"
+        sensorEventLabel.text = if (magneticRegistered) "EVENT: waiting for first live sample" else "EVENT: this device has no magnetometer"
+        radarDirectionLabel.text = "DIRECTION: WAITING FOR LIVE DATA"
+        magneticBaselineLabel.text = if (magneticRegistered) "BASELINE: live seed; calibrate for 20s average" else "BASELINE: unavailable"
         addSensorLog(if (magneticRegistered) "Scan started" else "Scan failed: no magnetometer")
         if (!magneticRegistered) {
             sensorManager.unregisterListener(this)
@@ -774,7 +1050,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         if (!sensorScanActive) startSensorScan()
         if (!sensorScanActive || magneticSensor == null) {
             sensorEventLabel.text = "EVENT: magnetometer unavailable"
-            Toast.makeText(this, "Magnetometer is unavailable on this device", Toast.LENGTH_LONG).show()
+            toast(getString(R.string.magnetometer_unavailable))
             return
         }
         calibrationStartedAt = SystemClock.elapsedRealtime()
@@ -807,6 +1083,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         baselineY = (calibrationY / calibrationCount).toFloat()
         baselineZ = (calibrationZ / calibrationCount).toFloat()
         baselineReady = true
+        baselineUsesWorldCoordinates = rotationMatrixReady
         baselineMagnitude = (calibrationMagnitudeSum / calibrationCount).toFloat()
         magneticBaselineLabel.text = String.format(Locale.US, "BASELINE: %.1f µT • READY", baselineMagnitude)
         sensorEventLabel.text = "EVENT: baseline calibrated"
@@ -883,6 +1160,21 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     calibrationCount++
                     // The independent UI ticker completes calibration after 20 seconds,
                     // even if sensor callbacks are delayed or temporarily stop.
+                } else if (baselineReady && baselineUsesWorldCoordinates != rotationMatrixReady) {
+                    // Android may deliver the first magnetic sample before the
+                    // rotation vector. Re-seed once the coordinate frame changes
+                    // rather than treating that frame change as a magnetic event.
+                    baselineX = ex
+                    baselineY = ey
+                    baselineZ = ez
+                    baselineMagnitude = kotlin.math.sqrt(ex * ex + ey * ey + ez * ez)
+                    baselineUsesWorldCoordinates = rotationMatrixReady
+                    consecutiveMagneticHits = 0
+                    magneticGraph.clear()
+                    radarView.clearDetection()
+                    radarDirectionLabel.text = "DIR: -- • BASELINE FRAME UPDATED"
+                    magneticBaselineLabel.text = String.format(Locale.US, "BASELINE: %.1f µT • FRAME UPDATED", baselineMagnitude)
+                    addSensorLog("Baseline reseeded after coordinate-frame initialization")
                 } else if (baselineReady) {
                     // Magnitude of the magnetic vector is invariant to handset rotation.
                     val currentMagnitude = kotlin.math.sqrt(ex * ex + ey * ey + ez * ez)
@@ -918,7 +1210,25 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                         addSensorLog(String.format(Locale.US, "Magnitude change %.2f µT", deviation))
                         lastMagneticEventAt = now
                     }
-                } else { magneticBaselineLabel.text = "BASELINE: not calibrated" }
+                } else {
+                    // Establish a provisional live baseline on the first sensor
+                    // event. The explicit CALIBRATE button replaces it with a
+                    // 20-second average; scan itself never starts calibration.
+                    baselineX = ex
+                    baselineY = ey
+                    baselineZ = ez
+                    baselineMagnitude = kotlin.math.sqrt(ex * ex + ey * ey + ez * ez)
+                    baselineReady = true
+                    baselineUsesWorldCoordinates = rotationMatrixReady
+                    consecutiveMagneticHits = 0
+                    magneticBaselineLabel.text = String.format(
+                        Locale.US, "LIVE BASELINE: %.1f µT • CALIBRATE 20s FOR AVERAGE", baselineMagnitude
+                    )
+                    sensorEventLabel.text = "EVENT: live scan started"
+                    radarDirectionLabel.text = "DIR: -- • FIELD STABLE"
+                    radarView.clearDetection()
+                    addSensorLog("Live baseline seeded from first magnetic sample")
+                }
             }
             Sensor.TYPE_ACCELEROMETER -> if (event.values.size >= 3) motionLabel.text = String.format(Locale.US, "ACCEL: X %.2f Y %.2f Z %.2f m/s²", event.values[0], event.values[1], event.values[2])
             Sensor.TYPE_LIGHT -> if (event.values.isNotEmpty()) lightLabel.text = String.format(Locale.US, "LIGHT: %.1f lux", event.values[0])
@@ -987,13 +1297,17 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 cornerRadius = dp(7).toFloat()
                 setStroke(dp(1), Color.argb(90, 20, 20, 20))
             }
-            setPadding(dp(3), dp(4), dp(3), dp(4))
+            minWidth = 0
+            maxLines = 1
+            isSingleLine = true
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(2), dp(3), dp(2), dp(3))
             setOnClickListener {
                 try {
                     action()
                 } catch (error: Exception) {
                     Log.e("GHOST_HUNTER", "Button action failed: $label", error)
-                    Toast.makeText(context, "Operation failed: ${error.message ?: "sensor error"}", Toast.LENGTH_LONG).show()
+                    toast("Operation failed: ${error.message ?: "sensor error"}")
                 }
             }
         }
@@ -1020,35 +1334,31 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun rootFolder(): File = File(filesDir, "DR60")
 
-    private fun folderDirectory(): File = File(rootFolder(), folder).apply {
-        if (!exists()) mkdirs()
-    }
+    private val recordingFileStore by lazy { RecordingFileStore(rootFolder()) }
 
-    private fun filesInFolder(): List<File> {
-        return folderDirectory().listFiles()
-            ?.filter { it.isFile && it.extension.equals("wav", true) }
-            ?.sortedBy { fileNumber(it.name) }
-            ?: emptyList()
-    }
+    private fun folderDirectory(): File = recordingFileStore.folderDirectory(folder)
+
+    private fun filesInFolder(): List<File> = recordingFileStore.filesInFolder(folder)
 
     private fun fileNumber(name: String): Int {
         return Regex("_(\\d+)").find(name)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
     }
 
-    private fun newRecordingFile(): File {
-        val next = (filesInFolder().maxOfOrNull { fileNumber(it.name) } ?: 0) + 1
-        return File(folderDirectory(), "DR60_" + String.format(Locale.US, "%03d", next) + ".wav")
-    }
+    private fun newRecordingFile(folderName: String = folder): File =
+        recordingFileStore.createNextFile(folderName)
 
     private fun refreshFiles() {
         if (!::filesContainer.isInitialized) return
         filesContainer.removeAllViews()
         val list = filesInFolder()
-        if (selectedFile != null && !selectedFile!!.exists()) selectedFile = null
+        if (selectedFile != null && !selectedFile!!.exists()) {
+            selectedFile = null
+            resetPlaybackSelectionState()
+        }
 
         if (list.isEmpty()) {
             filesContainer.addView(TextView(this).apply {
-                text = "Папка " + folder + " пуста"
+                text = getString(R.string.folder_empty, folder)
                 textSize = 12f
                 setTextColor(Color.LTGRAY)
                 gravity = Gravity.CENTER
@@ -1064,10 +1374,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 ) {
                     stopPlayback()
                     selectedFile = file
-                    playbackPosition = 0
-                    playbackSampleCount = 0
-                    playbackData = null
-                    seekBar.progress = 0
+                    resetPlaybackSelectionState()
                     updateSelectedLabel()
                     refreshFiles()
                 }
@@ -1081,6 +1388,35 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         lcd.folderLabel = folder
         lcd.fileNumber = selectedFile?.let { fileNumber(it.name) } ?: 0
         lcd.invalidate()
+    }
+
+    private fun shareSelectedRecording() {
+        if (recording || recordThread?.isAlive == true) {
+            toast("STOP RECORDING BEFORE SHARING")
+            return
+        }
+        val file = selectedFile
+        if (file == null || !file.exists() || !file.isFile || file.length() <= 0L) {
+            toast("SELECT A SAVED RECORDING FIRST")
+            return
+        }
+        try {
+            val uri = FileProvider.getUriForFile(
+                this,
+                "$packageName.fileprovider",
+                file
+            )
+            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "audio/wav"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = android.content.ClipData.newUri(contentResolver, file.name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(Intent.createChooser(sendIntent, "Share recording"))
+        } catch (error: Exception) {
+            Log.e("GHOST_HUNTER", "Could not share recording", error)
+            toast("SHARING FAILED: " + (error.message ?: "unknown error"))
+        }
     }
 
     private fun fileSizeLabel(file: File): String {
@@ -1115,7 +1451,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         investigationLogContainer.removeAllViews()
         if (investigationLogEntries.isEmpty()) {
             investigationLogContainer.addView(TextView(this).apply {
-                text = "NO EVENTS RECORDED YET"
+                text = getString(R.string.no_events_yet)
                 textSize = 10f
                 setTextColor(Color.rgb(130, 155, 135))
                 typeface = Typeface.MONOSPACE
@@ -1145,13 +1481,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                             stopPlayback()
                             folder = file.parentFile?.name ?: folder
                             selectedFile = file
-                            playbackPosition = 0
-                            playbackSampleCount = 0
-                            playbackData = null
-                            seekBar.progress = 0
+                            resetPlaybackSelectionState()
                             refreshFiles()
-                            toast("Выбрана запись: \${file.name}")
-                        } else toast("Аудиофайл не найден: $path")
+                            toast(getString(R.string.recording_selected, file.name))
+                        } else toast(getString(R.string.audio_file_not_found, path))
                     }
                 }
             }
@@ -1162,21 +1495,39 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
+    private fun resetPlaybackSelectionState() {
+        recordedMillis = 0L
+        playbackPosition = 0
+        playbackSampleCount = 0
+        playbackData = null
+        pendingSeekSample = -1
+        playbackRate = mode.sampleRate
+        playbackPaused = false
+        if (::seekBar.isInitialized) seekBar.progress = 0
+        if (::playbackTimeLabel.isInitialized) playbackTimeLabel.text = "00:00 / --:--"
+        if (::lcd.isInitialized) {
+            lcd.elapsedMillis = 0L
+            lcd.fileNumber = selectedFile?.let { fileNumber(it.name) } ?: 0
+            lcd.isPlaying = false
+            lcd.invalidate()
+        }
+    }
+
     private fun updateSelectedLabel() {
         if (!::selectedLabel.isInitialized) return
         selectedLabel.text = selectedFile?.let {
             "SELECTED: " + it.name + "  (" + fileSizeLabel(it) + ")"
-        } ?: "Нет выбранной записи"
+        } ?: getString(R.string.no_recording_selected)
     }
 
     private fun moveSelection(delta: Int) {
         if (recording) {
-            toast("Сначала остановите запись")
+            toast(getString(R.string.stop_recording_first))
             return
         }
         val list = filesInFolder()
         if (list.isEmpty()) {
-            toast("В папке нет записей")
+            toast(getString(R.string.no_recordings_in_folder))
             return
         }
         val current = selectedFile?.let { list.indexOf(it) } ?: -1
@@ -1187,33 +1538,29 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         stopPlayback()
         selectedFile = list[next]
-        playbackData = null
-        playbackSampleCount = 0
-        playbackPosition = 0
-        seekBar.progress = 0
+        resetPlaybackSelectionState()
         refreshFiles()
     }
 
     private fun confirmErase() {
         val file = selectedFile
         if (file == null || !file.exists()) {
-            toast("Нет выбранной записи")
+            toast(getString(R.string.no_recording_to_erase))
             return
         }
         AlertDialog.Builder(this)
-            .setTitle("Удалить запись?")
-            .setMessage("Файл " + file.name + " будет удалён без возможности восстановления.")
-            .setNegativeButton("ОТМЕНА", null)
-            .setPositiveButton("УДАЛИТЬ") { _, _ ->
+            .setTitle(R.string.erase_recording_title)
+            .setMessage(getString(R.string.erase_recording_message, file.name))
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.delete) { _, _ ->
                 stopPlayback()
                 if (file.delete()) {
                     selectedFile = null
-                    playbackData = null
-                    playbackSampleCount = 0
+                    resetPlaybackSelectionState()
                     refreshFiles()
-                    toast("Запись удалена")
+                    toast(getString(R.string.recording_deleted))
                 } else {
-                    toast("Не удалось удалить файл")
+                    toast(getString(R.string.delete_failed))
                 }
             }
             .show()
@@ -1221,7 +1568,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
     private fun requestRecordPermissionAndStart() {
         if (recording) {
-            toast("Запись уже идёт")
+            toast(getString(R.string.recording_already_running))
             return
         }
         if (playbackThread?.isAlive == true) stopPlayback()
@@ -1233,11 +1580,20 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
     }
 
+    private fun formatHardwareDb(value: Float): String {
+        return if (!value.isFinite() || value <= -1000f) {
+            "Unknown / Not reported by hardware"
+        } else {
+            String.format(Locale.US, "%.1f", value)
+        }
+    }
+
     private fun showMicrophoneDiagnostics() {
         val audioManager = getSystemService(AUDIO_SERVICE) as AudioManager
         val report = StringBuilder()
         report.append("GHOST HUNTER • INPUT DIAGNOSTICS\n\n")
-        report.append("APP CAPTURE: 48000 Hz • PCM 16-bit • MONO\n")
+        report.append("APP CAPTURE REQUEST: 48000 Hz • PCM 16-bit • MONO\n")
+        report.append("LAST NEGOTIATED CAPTURE RATE: " + (if (actualInputSampleRate > 0) "${actualInputSampleRate} Hz" else "not measured yet") + "\n")
         report.append("SOURCE ORDER: UNPROCESSED → VOICE_RECOGNITION\n")
         report.append("Digital gain does not increase physical mic sensitivity.\n\n")
 
@@ -1275,7 +1631,11 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 } else {
                     report.append("Frequency response: not reported\n")
                 }
-                report.append("Sensitivity: ${mic.sensitivity} dBFS/Pa • max SPL: ${mic.maxSpl} dB • min SPL: ${mic.minSpl} dB\n")
+                report.append(
+                    "Sensitivity: ${formatHardwareDb(mic.sensitivity)} dBFS/Pa • " +
+                        "max SPL: ${formatHardwareDb(mic.maxSpl)} dB • " +
+                        "min SPL: ${formatHardwareDb(mic.minSpl)} dB\n"
+                )
             }
         } catch (error: Exception) {
             report.append("Microphone metadata unavailable: ${error.message}\n")
@@ -1329,7 +1689,8 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun startCamera() {
         if (cameraEnabled) return
         cameraEnabled = true
-        cameraToggleButton.text = "CAM OFF"
+        cameraPreview.visibility = View.VISIBLE
+        cameraToggleButton.text = getString(R.string.camera_off)
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
             try {
@@ -1350,27 +1711,29 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 }
                 provider.unbindAll()
                 provider.bindToLifecycle(this, CameraSelector.DEFAULT_BACK_CAMERA, preview, stillCapture, analysis)
-                runOnUiThread { cameraTelemetryLabel.text = "CAMERA LIVE • " + cameraMode.label; toast("Camera started") }
+                runOnUiThread { cameraTelemetryLabel.text = "CAMERA LIVE • " + cameraMode.label; toast(getString(R.string.camera_started)) }
             } catch (error: Exception) {
                 Log.e("GHOST_HUNTER", "Camera start failed", error)
                 runOnUiThread {
                     cameraEnabled = false
-                    cameraToggleButton.text = "CAM ON"
+                    cameraToggleButton.text = getString(R.string.camera_on)
                     cameraStatusOverlay.text = "CAMERA ERROR • TRY AGAIN"
+                    cameraPreview.visibility = View.GONE
                     cameraProcessedImage.visibility = View.GONE
-                    toast("Camera error: " + (error.message ?: "unavailable"))
+                    toast(getString(R.string.camera_error, error.message ?: "unavailable"))
                 }
             }
         }, ContextCompat.getMainExecutor(this))
     }
 
-    private fun stopCamera() {
+    private fun stopCamera(clearPendingPermission: Boolean = true) {
         cameraEnabled = false
-        pendingCameraPermission = false
+        if (clearPendingPermission) pendingCameraPermission = false
         try { cameraProvider?.unbindAll() } catch (error: Exception) { Log.w("GHOST_HUNTER", "Camera stop warning", error) }
         imageCapture = null
         previousCameraLuma = null
-        if (::cameraToggleButton.isInitialized) cameraToggleButton.text = "CAM ON"
+        if (::cameraPreview.isInitialized) cameraPreview.visibility = View.GONE
+        if (::cameraToggleButton.isInitialized) cameraToggleButton.text = getString(R.string.camera_on)
         if (::cameraProcessedImage.isInitialized) {
             cameraProcessedImage.setImageBitmap(null)
             cameraProcessedImage.visibility = View.GONE
@@ -1458,6 +1821,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         }
         runOnUiThread {
             if (cameraEnabled && cameraMode == selected && ::cameraProcessedImage.isInitialized) {
+                val savedFrame = bitmap.copy(Bitmap.Config.ARGB_8888, false)
+                latestProcessedCameraBitmap?.recycle()
+                latestProcessedCameraBitmap = savedFrame
                 cameraProcessedImage.setImageBitmap(bitmap)
                 cameraProcessedImage.visibility = View.VISIBLE
             } else bitmap.recycle()
@@ -1473,36 +1839,59 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun captureCameraSnapshot() {
-        val capture = imageCapture
-        if (!cameraEnabled || capture == null) {
-            toast("Turn CAM ON before taking a snapshot")
+        if (!cameraEnabled || imageCapture == null) {
+            toast(getString(R.string.turn_camera_on_for_snapshot))
             return
         }
+        val selectedMode = cameraMode
         val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(java.util.Date())
         val time = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(java.util.Date())
         val metadata = String.format(Locale.US,
-            "GHOST HUNTER SNAPSHOT\nTime: %s\nMagnetic deviation: %.2f µT\nAudio input level: %d%%\nCamera mode: %s\nSoftware enhancement of visible camera data; not thermal imaging.",
-            time, latestMagneticDeviation, (inputLevel * 100f).toInt().coerceIn(0, 100), cameraMode.label)
+            "GHOST HUNTER PHOTO\\nTime: %s\\nCamera mode: %s\\nMagnetic deviation: %.2f µT\\nAudio input level: %d%%\\nSaved using the selected in-app camera display mode.",
+            time, selectedMode.label, latestMagneticDeviation, (inputLevel * 100f).toInt().coerceIn(0, 100))
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "GHOST_HUNTER_$stamp.jpg")
             put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
             put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/GhostHunter")
             put(MediaStore.Images.Media.DESCRIPTION, metadata)
         }
-        val options = ImageCapture.OutputFileOptions.Builder(
-            contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values
-        ).build()
-        capture.takePicture(options, ContextCompat.getMainExecutor(this),
-            object : ImageCapture.OnImageSavedCallback {
-                override fun onImageSaved(result: ImageCapture.OutputFileResults) {
-                    addInvestigationLog("SNAPSHOT", "Camera snapshot saved: GHOST_HUNTER_$stamp.jpg")
-                    toast("Snapshot saved to Pictures/GhostHunter with telemetry")
-                }
-                override fun onError(exception: ImageCaptureException) {
-                    Log.e("GHOST_HUNTER", "Snapshot failed", exception)
-                    toast("Snapshot failed: " + (exception.message ?: "camera error"))
-                }
-            })
+        if (selectedMode == CameraMode.RAW) {
+            val capture = imageCapture ?: return
+            val options = ImageCapture.OutputFileOptions.Builder(contentResolver, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values).build()
+            capture.takePicture(options, ContextCompat.getMainExecutor(this),
+                object : ImageCapture.OnImageSavedCallback {
+                    override fun onImageSaved(result: ImageCapture.OutputFileResults) {
+                        addInvestigationLog("SNAPSHOT", "RAW photo saved: GHOST_HUNTER_$stamp.jpg")
+                        toast(getString(R.string.snapshot_saved))
+                    }
+                    override fun onError(exception: ImageCaptureException) {
+                        Log.e("GHOST_HUNTER", "RAW snapshot failed", exception)
+                        toast(getString(R.string.snapshot_failed, exception.message ?: "camera error"))
+                    }
+                })
+            return
+        }
+        val frame = latestProcessedCameraBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+        if (frame == null || frame.isRecycled) {
+            toast("WAIT FOR THE PROCESSED CAMERA IMAGE")
+            return
+        }
+        try {
+            val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Could not create gallery item")
+            val output = contentResolver.openOutputStream(uri)
+                ?: throw IllegalStateException("Could not open gallery item")
+            output.use { stream ->
+                if (!frame.compress(Bitmap.CompressFormat.JPEG, 95, stream)) throw IllegalStateException("JPEG encoding failed")
+            }
+            addInvestigationLog("SNAPSHOT", selectedMode.label + " photo saved: GHOST_HUNTER_" + stamp + ".jpg")
+            toast(getString(R.string.snapshot_saved))
+        } catch (error: Exception) {
+            Log.e("GHOST_HUNTER", "Processed snapshot failed", error)
+            toast(getString(R.string.snapshot_failed, error.message ?: "save error"))
+        } finally {
+            frame.recycle()
+        }
     }
 
     private fun createAudioRecord(): AudioRecord? {
@@ -1535,6 +1924,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     try {
                         candidate.startRecording()
                         if (candidate.recordingState == AudioRecord.RECORDSTATE_RECORDING) {
+                            actualInputSampleRate = candidate.sampleRate.takeIf { it > 0 } ?: inputRate
                             candidate.stop()
                             return candidate
                         }
@@ -1550,20 +1940,29 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     private fun startRecording() {
         if (recording) return
         if (recordThread?.isAlive == true) {
-            toast("Предыдущая запись ещё завершается")
+            toast(getString(R.string.previous_recording_finishing))
             return
         }
-        val target = newRecordingFile()
+        val selectedMode = mode
+        val recordingFolder = folder
         val recorder = createAudioRecord()
         if (recorder == null) {
-            toast("Не удалось открыть микрофон")
+            toast(getString(R.string.microphone_unavailable))
+            return
+        }
+        val target = try {
+            newRecordingFile(recordingFolder)
+        } catch (error: Exception) {
+            recorder.release()
+            toast(getString(R.string.file_create_failed, error.message ?: "storage error"))
             return
         }
         val writer = try {
-            ImaAdpcmWaveWriter(target, mode.sampleRate)
+            ImaAdpcmWaveWriter(target, selectedMode.sampleRate)
         } catch (error: Exception) {
             recorder.release()
-            toast("Ошибка создания WAV: " + (error.message ?: "unknown"))
+            target.delete()
+            toast(getString(R.string.wav_create_failed, error.message ?: "unknown"))
             return
         }
 
@@ -1586,20 +1985,20 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             audioRecord = null
             writer.close()
             target.delete()
-            toast("Не удалось начать запись: " + (error.message ?: "unknown"))
+            toast(getString(R.string.recording_start_failed, error.message ?: "unknown"))
             return
         }
 
         recordThread = Thread {
-            val selectedMode = mode
             val autoCapture = EvpAutoCapture(selectedMode.sampleRate)
+            val captureRate = actualInputSampleRate
             val processor = when (selectedMode) {
-                RecordMode.WIDE -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate, 11200.0)
-                RecordMode.LP -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate, 1700.0)
-                RecordMode.SP -> Dr60Dsp(INPUT_SAMPLE_RATE, selectedMode.sampleRate, 2500.0)
+                RecordMode.WIDE -> Dr60Dsp(captureRate, selectedMode.sampleRate, 11200.0)
+                RecordMode.LP -> Dr60Dsp(captureRate, selectedMode.sampleRate, 1700.0)
+                RecordMode.SP -> Dr60Dsp(captureRate, selectedMode.sampleRate, 2500.0)
             }
             val wideProcessor = if (selectedMode == RecordMode.WIDE) {
-                WideSpectrumHeterodyne(INPUT_SAMPLE_RATE)
+                WideSpectrumHeterodyne(captureRate)
             } else {
                 null
             }
@@ -1630,7 +2029,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                                 val clip = capture.completed
                                 if (clip != null && clip.isNotEmpty()) {
                                     try {
-                                        val eventFile = newRecordingFile()
+                                        val eventFile = newRecordingFile(recordingFolder)
                                         val eventWriter = ImaAdpcmWaveWriter(eventFile, selectedMode.sampleRate)
                                         eventWriter.writeSamples(clip, clip.size)
                                         eventWriter.finish()
@@ -1682,18 +2081,18 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     playbackSampleCount = 0
                     playbackPosition = 0
                     refreshFiles()
-                    toast("Запись сохранена и выбрана: " + target.name)
+                    toast(getString(R.string.recording_saved_selected, target.name))
                 }
             }
         }.apply {
             name = "DR60-AudioRecord"
             start()
         }
-        toast("REC — запись началась (" + mode.label + ")")
+        toast(getString(R.string.recording_started, selectedMode.label))
     }
 
     private fun stopAll() {
-        if (recording) {
+        if (recording || recordThread?.isAlive == true) {
             try {
                 audioRecord?.stop()
             } catch (_: Exception) {
@@ -1735,20 +2134,25 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             pendingSeekSample = -1
             playbackPosition = 0
             playbackThread = null
+            if (::playbackTimeLabel.isInitialized) playbackTimeLabel.text = "00:00 / --:--"
         }
         if (::seekBar.isInitialized) seekBar.progress = 0
-        if (::lcd.isInitialized) lcd.isPlaying = false
+        if (::lcd.isInitialized) {
+            lcd.isPlaying = false
+            lcd.elapsedMillis = 0L
+            lcd.invalidate()
+        }
     }
 
     private fun togglePlayback() {
         if (recording) {
-            toast("Сначала остановите запись")
+            toast(getString(R.string.stop_recording_first))
             return
         }
         val activeThread = playbackThread
         if (activeThread != null && activeThread.isAlive) {
             if (playbackStopRequested) {
-                toast("Остановка воспроизведения…")
+                toast(getString(R.string.playback_stopping))
                 return
             }
             playbackPaused = !playbackPaused
@@ -1757,19 +2161,19 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                     playbackTrack?.pause()
                 } catch (_: Exception) {
                 }
-                toast("PAUSE")
+                toast(getString(R.string.pause))
             } else {
                 try {
                     playbackTrack?.play()
                 } catch (_: Exception) {
                 }
-                toast("PLAY")
+                toast(getString(R.string.play))
             }
             return
         }
         val file = selectedFile
         if (file == null || !file.exists()) {
-            toast("Выберите запись")
+            toast(getString(R.string.select_recording))
             return
         }
         playbackStopRequested = false
@@ -1778,6 +2182,7 @@ class MainActivity : ComponentActivity(), SensorEventListener {
         playbackPosition = 0
         playbackThread = Thread {
             var track: AudioTrack? = null
+            var completedNormally = false
             try {
                 val decoded = ImaAdpcmWaveReader.decode(file)
                 playbackData = decoded.samples
@@ -1852,9 +2257,10 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 if (!playbackStopRequested) {
                     track.stop()
                     playbackPosition = decoded.samples.size
+                    completedNormally = true
                 }
             } catch (error: Exception) {
-                ui.post { toast("Ошибка воспроизведения: " + (error.message ?: "unknown")) }
+                ui.post { toast(getString(R.string.playback_error, error.message ?: "unknown")) }
             } finally {
                 try {
                     track?.release()
@@ -1862,13 +2268,24 @@ class MainActivity : ComponentActivity(), SensorEventListener {
                 }
                 if (playbackTrack === track) playbackTrack = null
                 playbackData = null
-                playbackSampleCount = 0
+                if (!completedNormally) {
+                    playbackSampleCount = 0
+                    playbackPosition = 0
+                    pendingSeekSample = -1
+                }
                 playbackPaused = false
                 playbackStopRequested = false
                 ui.post {
                     lcd.isPlaying = false
-                    seekBar.progress = 0
+                    if (!completedNormally) {
+                        seekBar.progress = 0
+                        playbackTimeLabel.text = "00:00 / --:--"
+                        lcd.elapsedMillis = 0L
+                    } else {
+                        seekBar.progress = 1000
+                    }
                     playbackThread = null
+                    lcd.invalidate()
                 }
             }
         }.apply {
@@ -1892,7 +2309,18 @@ class MainActivity : ComponentActivity(), SensorEventListener {
     }
 
     private fun toast(message: String) {
-        Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+        currentToast?.cancel()
+        currentToast = Toast.makeText(this, message, Toast.LENGTH_SHORT).also { it.show() }
+    }
+
+    private fun updateBatteryIndicator(force: Boolean = false) {
+        val now = SystemClock.elapsedRealtime()
+        if (!force && now - batteryRefreshAt < 30_000L) return
+        batteryRefreshAt = now
+        val manager = getSystemService(BATTERY_SERVICE) as BatteryManager
+        val capacity = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        batteryLevel = capacity.takeIf { it in 0..100 } ?: -1
+        if (::lcd.isInitialized) lcd.invalidate()
     }
 
     companion object {
@@ -1926,6 +2354,34 @@ class MainActivity : ComponentActivity(), SensorEventListener {
             textSize = dp(10).toFloat()
         }
 
+        init {
+            isClickable = true
+            contentDescription = "DR-60 LCD status. Tap the HOLD area to lock or unlock controls."
+        }
+
+        override fun performClick(): Boolean {
+            super.performClick()
+            return true
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            val holdArea = event.x in (width * 0.32f)..(width * 0.66f) &&
+                event.y in 0f..dp(36).toFloat()
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> return holdArea || super.onTouchEvent(event)
+                MotionEvent.ACTION_UP -> {
+                    if (holdArea) {
+                        holdEnabled = !holdEnabled
+                        toast(getString(if (holdEnabled) R.string.hold_enabled else R.string.hold_disabled))
+                        invalidate()
+                        performClick()
+                        return true
+                    }
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+
         override fun onDraw(canvas: Canvas) {
             super.onDraw(canvas)
             val box = RectF(dp(5).toFloat(), dp(5).toFloat(), width - dp(5).toFloat(), height - dp(5).toFloat())
@@ -1936,8 +2392,9 @@ class MainActivity : ComponentActivity(), SensorEventListener {
 
             smallPaint.textSize = dp(10).toFloat()
             canvas.drawText(if (isRecording) "REC  ●" else if (isPlaying) "PLAY  ▶" else "STOP", dp(18).toFloat(), dp(25).toFloat(), smallPaint)
-            canvas.drawText("HOLD", width * 0.42f, dp(25).toFloat(), smallPaint)
-            canvas.drawText("BAT  ▰▰", width - dp(72).toFloat(), dp(25).toFloat(), smallPaint)
+            canvas.drawText(if (holdEnabled) "HOLD ON" else "HOLD OFF", width * 0.36f, dp(25).toFloat(), smallPaint)
+            val batteryText = if (batteryLevel >= 0) "BAT ${batteryLevel}%" else "BAT --"
+            canvas.drawText(batteryText, width - dp(72).toFloat(), dp(25).toFloat(), smallPaint)
 
             textPaint.textSize = dp(47).toFloat()
             val seconds = elapsedMillis / 1000L
@@ -2114,7 +2571,7 @@ private class Dr60Dsp(
  * RIFF/WAVE writer using Microsoft IMA ADPCM (format tag 0x0011), mono blocks.
  * Each block carries one 16-bit predictor, one step-index byte and 256 4-bit deltas.
  */
-private class ImaAdpcmWaveWriter(
+internal class ImaAdpcmWaveWriter(
     private val file: File,
     private val sampleRate: Int
 ) {
@@ -2250,7 +2707,7 @@ private data class EncodedNibble(
     val index: Int
 )
 
-private data class ImaDecodedAudio(
+internal data class ImaDecodedAudio(
     val sampleRate: Int,
     val samples: ShortArray
 )
@@ -2312,7 +2769,7 @@ private object ImaAdpcmCodec {
     }
 }
 
-private object ImaAdpcmWaveReader {
+internal object ImaAdpcmWaveReader {
     fun decode(file: File): ImaDecodedAudio {
         RandomAccessFile(file, "r").use { raf ->
             if (readFourCc(raf) != "RIFF") throw IllegalArgumentException("Not a RIFF file")
